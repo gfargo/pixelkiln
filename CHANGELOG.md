@@ -1,3 +1,10 @@
+# [0.151.0](https://github.com/gfargo/pixelkiln/compare/v0.150.0...v0.151.0) (2026-12-03)
+
+
+### Features
+
+* **site:** share card with the knight and the kiln mark, and a game-ready tagline ([54d9b5c](https://github.com/gfargo/pixelkiln/commit/54d9b5c6100fd4bd897a4de1ff64bea3b510a38f))
+
 # [0.150.0](https://github.com/gfargo/pixelkiln/compare/v0.149.0...v0.150.0) (2026-11-27)
 
 
