@@ -7,7 +7,7 @@ export function HeroSection() {
       <section className="hero shell">
         <div className="hero-copy">
           <h1>
-            AI pixel art,
+            Game-ready pixel art,
             <br />
             <em>with receipts.</em>
           </h1>

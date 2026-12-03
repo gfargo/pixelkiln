@@ -3,92 +3,55 @@ import { join } from "node:path";
 import { ImageResponse } from "next/og";
 
 export const alt =
-  "PixelKiln plans costs, records review, and tracks every generated pixel-art file.";
+  "The PixelKiln kiln mark and wordmark, \"Game-ready pixel art, with receipts.\", beside a pixel-art knight made with PixelKiln.";
 export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
-const markDataUrl = `data:image/png;base64,${readFileSync(
-  join(process.cwd(), "public/brand/kiln-mark-v3.png"),
-).toString("base64")}`;
+const png = (bytes: Buffer) => `data:image/png;base64,${bytes.toString("base64")}`;
+
+/** The home page's hero knight, flattened from its seven paperdoll layers; rebuild with scripts/og-knight.ts. */
+const knight = png(readFileSync(join(process.cwd(), "public/brand/og-knight.png")));
+/** The kiln mark is 128px pixel art; this copy doubles each pixel so it stays crisp at card size. */
+const mark = png(readFileSync(join(process.cwd(), "public/brand/kiln-mark-2x.png")));
+
+const INK = "#17150f";
+const CREAM = "#f3ead6";
+const EMBER = "#ff6b35";
 
 export default function OpenGraphImage() {
   return new ImageResponse(
     (
-      <div
-        style={{
-          width: "100%",
-          height: "100%",
-          display: "flex",
-          backgroundColor: "#14120d",
-          color: "#f3ead6",
-          fontFamily: "Arial, sans-serif",
-        }}
-      >
+      <div style={{ width: "100%", height: "100%", display: "flex", backgroundColor: INK, color: CREAM, fontFamily: "Geist" }}>
         <div
           style={{
-            width: 420,
+            width: 470,
             height: "100%",
             display: "flex",
-            alignItems: "center",
+            alignItems: "flex-end",
             justifyContent: "center",
-            backgroundColor: "#1c1912",
-            borderRight: "1px solid #4a4539",
+            backgroundColor: EMBER,
+            paddingBottom: 56,
           }}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={markDataUrl} width={200} height={200} alt="" />
+          <img src={knight} width={343} height={455} alt="" />
         </div>
-        <div
-          style={{
-            flex: 1,
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "center",
-            padding: "0 60px",
-            backgroundImage:
-              "linear-gradient(rgba(243,234,214,0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(243,234,214,0.035) 1px, transparent 1px)",
-            backgroundSize: "48px 48px",
-          }}
-        >
-          <span
-            style={{
-              fontSize: 22,
-              fontWeight: 700,
-              letterSpacing: "-0.03em",
-              marginBottom: 18,
-              color: "#a49c8d",
-            }}
-          >
-            pixelkiln
-          </span>
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              fontSize: 56,
-              lineHeight: 1.0,
-              fontWeight: 700,
-              letterSpacing: "-0.045em",
-            }}
-          >
-            <span>Generate pixels.</span>
-            <span style={{ color: "#ff6b35" }}>Keep the receipts.</span>
+
+        <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center", padding: "0 64px 0 72px" }}>
+          <img src={mark} width={256} height={256} alt="" style={{ marginLeft: -20 }} />
+          <span style={{ marginTop: 18, fontSize: 104, fontWeight: 600, lineHeight: 1, letterSpacing: "-0.05em" }}>PixelKiln</span>
+          <div style={{ marginTop: 16, display: "flex", flexDirection: "column", fontSize: 38, lineHeight: 1.15, letterSpacing: "-0.02em" }}>
+            <span>Game-ready pixel art,</span>
+            <span>with receipts.</span>
           </div>
-          <span
-            style={{
-              marginTop: 24,
-              color: "#a49c8d",
-              fontSize: 19,
-              lineHeight: 1.4,
-              width: 520,
-            }}
-          >
-            Plan cost, review candidates, recover paid work, and export
-            reviewed assets with recorded hashes.
-          </span>
         </div>
       </div>
     ),
-    size,
+    {
+      ...size,
+      fonts: [
+        { name: "Geist", data: readFileSync(join(process.cwd(), "app/fonts/Geist-Regular.ttf")), weight: 400, style: "normal" },
+        { name: "Geist", data: readFileSync(join(process.cwd(), "app/fonts/Geist-SemiBold.ttf")), weight: 600, style: "normal" },
+      ],
+    },
   );
 }
