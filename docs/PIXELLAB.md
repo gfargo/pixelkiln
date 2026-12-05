@@ -188,6 +188,31 @@ with a palette are measured for `imagePro` (10), `imageProFlash` (a 32×32
 still, 5, in only the four palette colours), and `tiles` (4 tiles at 16px,
 10), and unverified elsewhere. The other routes are covered by mocked tests only.
 
+## What PixelLab added after November 2026
+
+A December 2026 check of PixelLab's MCP server and REST reference found
+several new tools PixelKiln does not send yet:
+
+- **Character equipment.** Items such as hair, a hat, or a belt, each kept
+  as its own layer on every direction and frame, put on and taken off at run
+  time. A paperdoll base (a bare copy of a character) takes its outfit apart
+  into items. This is being wrapped next.
+- **New animation controls.** A character loop can name one of the
+  website's ten template actions (`walking`, `idle breathing`, `punch`, and
+  so on), give a prompt for each direction, or adjust a skeleton-v3
+  template's motion sliders.
+- **Pixen editing** at 1 generation, and rotating a loose sprite into 8
+  directions.
+- **Road sets and building kits** from the Pro tiles tool, and sets that
+  keep one terrain of an earlier set so the two join.
+- **Rooms**: one furnished room at 20 to 30 generations.
+- **Free upkeep**: canvas resizing, duplicating and splitting states, and
+  PixelLab's own ZIP, spritesheet, .aseprite and GIF exports.
+
+Each route, with PixelLab's quoted price, is in
+[Upstream additions](./ENDPOINTS.md#upstream-additions-december-2026). None
+has been billed through PixelKiln yet.
+
 ## Learn from PixelLab's tutorials
 
 PixelLab's YouTube channel teaches its web app, not PixelKiln, but most of
@@ -373,7 +398,8 @@ comparing notes with someone using a different one:
 ## What is outside this adapter
 
 PixelLab offers more than PixelKiln currently exposes. Lip-sync and vocal
-animation are not part of this adapter. Characters, their states, their
+animation are not part of this adapter, and neither, yet, are the December
+2026 additions listed [above](#what-pixellab-added-after-november-2026). Characters, their states, their
 animations, their portraits, and outfit transfer onto their loops are the
 `character` generator, with all four creation engines (standard, v3, pro,
 pro-flash), reference sprites, concept images, style anchors, mirrors, and
