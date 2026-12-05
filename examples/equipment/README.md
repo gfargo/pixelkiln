@@ -16,7 +16,7 @@ export PIXELLAB_API_KEY=...
 pixelkiln plan --manifest pixelkiln.manifest.json
 
 # The character, the bare base, the items and the helmet, the walks, then the
-# items on the walks, in waves. The ceilings add to well above what is billed.
+# items on the walks, in waves. The ceilings add to 220; it billed 151.
 pixelkiln gen --manifest pixelkiln.manifest.json --budget 240
 ```
 
@@ -28,9 +28,8 @@ direction, and nothing for the helmet, or for the ponytail toward the viewer.
 The take-apart kept only the top of the trousers, so `breeches` draws a full
 pair into the same slot: 6, and 6 more for each walk. 151 in all.
 
-The helmet grows the character's canvas from 64 to 100px, so make it before
-the walks (run `gen` once without the `walk` assets, or with `--only`), or the
-walks come back at the old size.
+The helmet grows the character's canvas from 64 to 100px. The walks wait for
+it, so they are drawn at the new size in the same run.
 
 To rebuild the panel's pictures from the `art` folder:
 

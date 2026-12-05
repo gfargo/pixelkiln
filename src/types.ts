@@ -1261,6 +1261,12 @@ export interface ResolvedCharacter {
    * leads. This one is submitted after it, into its animation group.
    */
   motionLeader?: { assetId: string; spec: ResolvedSpec }
+  /**
+   * For a loop: the drawn head, hair, and back items of the same character.
+   * Each grows the canvas before it is drawn, so the loop waits for them
+   * rather than being drawn at the old size. Order only; not part of the hash.
+   */
+  canvasWaitsFor?: Array<{ assetId: string; spec: ResolvedSpec }>
   state?: {
     paletteFromReference: boolean
     canvas?: { width: number; height: number }

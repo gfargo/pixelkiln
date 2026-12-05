@@ -689,25 +689,32 @@ room above its head. Two helmets on two 64px characters grew them to
 100×100 and to 96×96. PixelLab pads every side evenly, so the art moved by
 the same amount each way (18px, then 16px), and its rotations and later
 items, loops and layers are all drawn at the new size. Files PixelKiln
-downloaded before the growth stay at the old size. Centre them on the new
-canvas to line them up, or make the head, hair and back items before the
-loops. The lockfile keeps the planned width and height; the size PixelLab
-drew at is in the entry's provider metadata as `canvas`.
+downloaded before the growth stay at the old size; centre them on the new
+canvas to line them up. In one run this does not happen: a loop waits for
+the drawn head, hair and back items of its character (taken items do not
+grow the canvas), and follows them in a later wave. The lockfile records the
+width and height the files were drawn at, and an item's provider metadata
+has the character's `canvas` too.
 
 **Cost.** Every paid step is quoted by PixelLab first, for free, and
 PixelKiln refuses to send one quoted above its plan.
 
 | Step | Planned | Measured (December 2026, 64px v3 character) |
 |---|---:|---|
-| Paperdoll base | the state's Pro tier ×4 (40 at 64px) | the state billed 10, then the take-apart billed 18 for six items; through PixelKiln, 10 and 12 for six items |
+| Paperdoll base | the state's Pro tier ×4 (40 at 64px) | the state billed 10, then the take-apart 18 for six items; through PixelKiln, 10 and 12 for six items, and 10 and 21 for eight |
 | Item from the outfit | 0 | free |
-| Drawn item | the Pro tier (10 at 64px) | a helmet billed 6, twice |
-| Item on a loop | the Pro tier for every 8 frames | 9 for a two-direction 8-frame walk at 100px; 6 for a tunic on a one-direction 8-frame walk at 96px; a helmet was free both times, moved with the frames instead of drawn |
+| Drawn item | four fifths of the Pro tier (8 at 64px) | 6 each time: a helmet three times, full trousers once |
+| Item on a loop | the same, for every 8 frames | 9 for a two-direction 8-frame walk at 100px; 6 for a tunic on one direction of an 8-frame walk at 96px; 6 for each cloth item on one direction of a 6-frame walk at 100px, sixteen times; hair 0 on the south walk and 6 on the east; a helmet was free every time, moved with the frames instead of drawn |
 
-Nothing quotes the take-apart before it starts, and its bill does not come
-back with the state, so the lockfile records only the state's 10 for a
-paperdoll base. The balance is the only record of the rest. The 40 planned
-covers both measured take-aparts.
+PixelLab starts the take-apart by itself, so nothing quotes it before it
+runs, and the state's job does not carry its bill. Once it has finished,
+PixelKiln asks PixelLab for the take-apart's quote (free) and records the
+state's bill plus that quote, with the quote alone in the entry's metadata
+as `takeApartQuoted`. PixelLab will not quote it once a drawn head, hair, or
+back item has grown the canvas, so a paperdoll downloaded after one records
+only the state's bill. The quote taken after the fact is new and not yet
+compared with a bill on a fresh character; the balance is the check. The 40
+planned covers every take-apart measured.
 
 The whole example above, run live through `pixelkiln gen` in December 2026,
 spent 37 generations against a plan of 73, and the next `plan` showed all

@@ -67,6 +67,7 @@ function dependencies(spec: ResolvedSpec): ResolvedSpec[] {
     spec.character?.layer?.anchor?.spec,
     spec.character?.equipment?.item?.spec,
     spec.character?.motionLeader?.spec,
+    ...(spec.character?.canvasWaitsFor ?? []).map((grower) => grower.spec),
     spec.character?.styleAnchor?.spec,
     spec.objectPro?.parentSpec,
     spec.terrainConnect?.lower?.spec,

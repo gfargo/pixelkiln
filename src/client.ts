@@ -3429,6 +3429,25 @@ export class PixelLabClient {
   }
 
   /**
+   * `POST /characters/{id}/equipment/take-apart`: this paperdoll base takes
+   * the outfit of `fromCharacterId` apart into items. A paperdoll state
+   * starts one by itself; PixelKiln only ever asks for the `estimate` (free),
+   * to record what that one cost. PixelLab refuses to quote once a drawn
+   * head, hair, or back item has grown the canvas (its rotations are then two
+   * sizes), measured December 2026.
+   */
+  async takeApartEquipment(
+    characterId: string,
+    args: { fromCharacterId: string; estimate?: boolean },
+  ): Promise<EquipmentJobReply> {
+    const raw = await this.request<unknown>(`/characters/${encodeURIComponent(characterId)}/equipment/take-apart`, {
+      method: "POST",
+      body: JSON.stringify({ from_character_id: args.fromCharacterId, ...(args.estimate ? { estimate: true } : {}) }),
+    })
+    return validateResponse(EquipmentJobReplySchema, raw, "characters/{id}/equipment/take-apart")
+  }
+
+  /**
    * `GET /characters/{id}/equipment/export`: a ZIP of the character dressed,
    * bare, and every item as its own layer, rotations and animation frames,
    * with `outfit.json` naming each item's folder. Free.

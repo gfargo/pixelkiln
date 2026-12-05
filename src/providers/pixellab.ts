@@ -238,18 +238,25 @@ export function characterCost(spec: ResolvedSpec): number {
  * ceiling the run cannot exceed:
  *
  * - An item taken from a paperdoll base's outfit: 0 (the take-apart paid).
- * - A drawn item: the Pro character tier of the canvas. One measured at
- *   64px, a helmet, quoted and billed 6 (December 2026).
- * - An item put on a loop: the Pro tier for every 8 frames. Measured: 9 for
- *   a two-direction, 8-frame walk at 100px (4.5 a direction), and 0 for a
- *   helmet, which PixelLab moves with the frames instead of drawing.
+ * - A drawn item: four fifths of the Pro character tier of the canvas (8 at
+ *   64px). Measured at 64px, December 2026: a helmet three times and full
+ *   trousers once, each quoted and billed 6.
+ * - An item put on a loop: the same, for every 8 frames. Measured: 9 for a
+ *   two-direction, 8-frame walk at 100px (4.5 a direction); 6 for one
+ *   direction of an 8-frame walk at 96px; 6 for each cloth item on one
+ *   direction of a 6-frame walk at 100px, sixteen times; 0 for a helmet,
+ *   which PixelLab moves with the frames instead of drawing.
+ *
+ * The canvas a head, hair, or back item grows to (100px) is not known when
+ * planning, so the tier is the planned canvas's; at 64px it is 10, and the
+ * ceiling 8 is still above every price measured at 100px.
  */
 export function equipmentCost(spec: ResolvedSpec): number {
   const equipment = spec.character?.equipment
   if (!equipment || equipment.taken) return 0
-  const tier = proCharacterTierCost(spec.width, spec.height)
-  if (!equipment.item) return tier
-  return tier * Math.max(1, Math.ceil((spec.character!.animation?.frames ?? 8) / 8))
+  const ceiling = Math.ceil(proCharacterTierCost(spec.width, spec.height) * 0.8)
+  if (!equipment.item) return ceiling
+  return ceiling * Math.max(1, Math.ceil((spec.character!.animation?.frames ?? 8) / 8))
 }
 
 /**
@@ -2234,14 +2241,23 @@ export class PixelLabProvider implements Provider {
     if (character.status !== "completed" || !character.rotation_urls) return { status: "processing" }
     const sources = rotationSources(character)
     if (!sources.length) return { status: "failed", error: "character completed with no rotation images" }
-    const recorded = context?.metadata?.character as { backgroundJobId?: string; paperdoll?: boolean } | undefined
+    const recorded = context?.metadata?.character as { backgroundJobId?: string; paperdoll?: boolean; parentCharacterId?: string } | undefined
     const backgroundJobId = recorded?.backgroundJobId
     const paperdoll = recorded?.paperdoll === true || context?.spec?.character?.state?.paperdoll === true
     let outfit: Array<{ itemId: string; slot: string; description: string | null }> | undefined
+    let takeApartQuoted: number | null | undefined
     if (paperdoll) {
       const { pending, equipment } = await this.paperdollPending(character.id)
       if (pending) return { status: "processing" }
       outfit = (equipment?.items ?? []).map((item) => ({ itemId: item.item_id, slot: item.slot, description: item.description ?? null }))
+      takeApartQuoted = await this.quoteTakeApart(character.id, recorded?.parentCharacterId)
+    }
+    let billed = await this.billedForJob(backgroundJobId)
+    // The take-apart PixelLab started by itself bills apart from the state,
+    // and neither reply carries its bill; its quote, read once it has
+    // finished, stands in for it.
+    if (takeApartQuoted && (!billed || billed.unit === "generations")) {
+      billed = { amount: (billed?.amount ?? 0) + takeApartQuoted, unit: "generations" }
     }
     return {
       status: "ready",
@@ -2261,10 +2277,25 @@ export class PixelLabProvider implements Provider {
           // and the job id is the only way to read the bill again later.
           ...(backgroundJobId ? { backgroundJobId } : {}),
           // What the take-apart left, slot by slot, for equipment assets to take.
-          ...(outfit ? { paperdoll: true, outfit } : {}),
+          ...(outfit ? { paperdoll: true, outfit, takeApartQuoted: takeApartQuoted ?? null } : {}),
         },
       },
-      billed: await this.billedForJob(backgroundJobId),
+      billed,
+    }
+  }
+
+  /**
+   * What PixelLab quotes, for free, to take the clothed character's outfit
+   * apart onto this paperdoll base: the part of a paperdoll's bill the
+   * state's own job does not carry. Null when it cannot be quoted.
+   */
+  private async quoteTakeApart(characterId: string, fromCharacterId: string | undefined): Promise<number | null> {
+    if (!fromCharacterId) return null
+    try {
+      const quote = await this.client.takeApartEquipment(characterId, { fromCharacterId, estimate: true })
+      return quote.generations > 0 ? quote.generations : null
+    } catch {
+      return null
     }
   }
 

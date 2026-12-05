@@ -1,5 +1,6 @@
 import { DEFAULT_TRIM } from "./paperdoll.ts"
 import { isHeldItem } from "./attach.ts"
+import { CANVAS_GROWING_SLOTS } from "./equipment-slots.ts"
 import { SET_DERIVES } from "./pipeline/derive.ts"
 import { readFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
@@ -1861,6 +1862,22 @@ export async function resolveSpecs(
         filter.onInvalid({ kind: "asset", id: assetId, issues: [message] })
       }
     }
+  }
+
+  // A drawn head, hair, or back item grows its character's canvas before it
+  // is drawn; a loop of the same character made first stays at the old size.
+  // The loop waits for such items, so a single run draws them first.
+  for (const loop of specs) {
+    if (loop.character?.kind !== "animation" || loop.mirror || !loop.character.parentAssetId) continue
+    const growers = specs.filter((item) =>
+      item.styleId === loop.styleId &&
+      item.character?.kind === "equipment" &&
+      item.character.parentAssetId === loop.character!.parentAssetId &&
+      item.character.equipment &&
+      !item.character.equipment.taken &&
+      !item.character.equipment.item &&
+      CANVAS_GROWING_SLOTS.has(item.character.equipment.slot))
+    if (growers.length) loop.character.canvasWaitsFor = growers.map((spec) => ({ assetId: spec.assetId, spec }))
   }
 
   const byOutput = new Map<string, string>()

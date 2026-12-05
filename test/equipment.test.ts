@@ -140,10 +140,10 @@ describe("resolving equipment", () => {
     expect(spec("tunic").cost).toBe(0)
     expect(spec("helm").character).toMatchObject({ kind: "equipment", equipment: { slot: "head" } })
     expect(spec("helm").character!.equipment!.taken).toBeUndefined()
-    expect(spec("helm").cost).toBe(10)
+    expect(spec("helm").cost).toBe(8)
     expect(spec("helm-walk").character).toMatchObject({ kind: "equipment", parentAssetId: "bare-walk", equipment: { slot: "head", item: { assetId: "helm" } } })
     expect(spec("helm-walk").character!.animation!.direction).toBe("south")
-    expect(spec("helm-walk").cost).toBe(10)
+    expect(spec("helm-walk").cost).toBe(8)
   })
 
   it("keeps an ordinary state's hash: paperdoll is absent unless set", async () => {
@@ -206,6 +206,55 @@ describe("a paperdoll base", () => {
     const done = await provider.poll("char-bare", "character", context)
     expect(done).toMatchObject({ status: "ready", metadata: { character: { paperdoll: true, outfit: [{ itemId: "a:top:item", slot: "top", description: "green tunic" }] } } })
   })
+
+  it("bills the state and the take-apart's quote together", async () => {
+    const client = new PixelLabClient("key")
+    const provider = new PixelLabProvider(client)
+    vi.spyOn(client, "getCharacter").mockResolvedValue({
+      id: "char-bare", name: "hero (paperdoll)", status: "completed", size: { width: 64, height: 64 }, directions: 8,
+      rotation_urls: { south: "https://cdn.test/s.png", west: "https://cdn.test/w.png" }, animations: [],
+    } as never)
+    vi.spyOn(client, "getEquipment").mockResolvedValue({
+      character_id: "char-bare", animations: [], running: [],
+      items: [{ item_id: "a:top:item", slot: "top", worn: true, status: "ready" }],
+    } as never)
+    vi.spyOn(client, "getBackgroundJob").mockResolvedValue({ id: "job-state", status: "completed", usage: { type: "generations", generations: 10 } } as never)
+    const quote = vi.spyOn(client, "takeApartEquipment").mockResolvedValue({ generations: 21 } as never)
+    const context = { metadata: { character: { kind: "state", paperdoll: true, parentCharacterId: "char-hero", backgroundJobId: "job-state" } } }
+    const done = await provider.poll("char-bare", "character", context)
+    expect(quote).toHaveBeenCalledWith("char-bare", { fromCharacterId: "char-hero", estimate: true })
+    expect(done).toMatchObject({ status: "ready", billed: { amount: 31, unit: "generations" }, metadata: { character: { takeApartQuoted: 21 } } })
+
+    // A take-apart PixelLab will not quote leaves the state's own bill.
+    quote.mockRejectedValueOnce(new Error("rotations are two sizes"))
+    expect(await provider.poll("char-bare", "character", context)).toMatchObject({ billed: { amount: 10, unit: "generations" }, metadata: { character: { takeApartQuoted: null } } })
+  })
+})
+
+describe("the canvas a drawn item grows", () => {
+  it("makes a loop of the same character wait for a drawn head, hair, or back item", async () => {
+    await writeManifest({
+      ...ASSETS,
+      cloak: { prompt: "a long green cloak", equipment: { of: "hero-bare", slot: "back" } },
+      belt: { prompt: "a leather belt", equipment: { of: "hero-bare", slot: "waist" } },
+      hood: { equipment: { of: "hero-bare", slot: "hair" } },
+    })
+    const p = await openProject(manifestPath(), { env: false })
+    const walk = p.specs.find((s) => s.assetId === "bare-walk")!
+    // Drawn helm and cloak grow the canvas; a drawn belt and a taken item do not.
+    expect(walk.character!.canvasWaitsFor!.map((grower) => grower.assetId).sort()).toEqual(["cloak", "helm"])
+  })
+
+  it("draws the helm before the walk in one run", async () => {
+    const p = await openWith([
+      ["hero", {}],
+      ["hero-bare", { ...meta({ kind: "state", characterId: "char-bare", paperdoll: true }), objectId: "char-bare" }],
+    ])
+    const plan = await buildPlan(p.specs, p.lock)
+    const state = (id: string) => plan.items.find((i) => i.spec.assetId === id)!
+    expect(state("helm").state).toBe("missing")
+    expect(state("bare-walk")).toMatchObject({ state: "blocked", reason: expect.stringMatching(/cast\/helm is being generated in this run/) })
+  })
 })
 
 describe("an equipment item", () => {
@@ -253,7 +302,7 @@ describe("an equipment item", () => {
     await submitAsset(p, "helm")
     expect(posts(sent)).toHaveLength(1)
     expect(posts(sent)[0]!.body).toMatchObject({ estimate: true })
-    expect(p.lock.entries["cast/helm"]).toMatchObject({ status: "failed", error: expect.stringMatching(/quotes 11 generations .* above the 10 the plan budgeted/) })
+    expect(p.lock.entries["cast/helm"]).toMatchObject({ status: "failed", error: expect.stringMatching(/quotes 11 generations .* above the 8 the plan budgeted/) })
   })
 
   it("reads an item's layers, one per direction, once it is ready", async () => {
@@ -283,7 +332,7 @@ describe("an item put on a loop", () => {
 
   it("quotes, then dresses the loop's animation group with the one item", async () => {
     const p = await openWith(downloaded())
-    const sent = stubPixelLab({ quote: 9 })
+    const sent = stubPixelLab({ quote: 6 })
     await submitAsset(p, "helm-walk")
     expect(posts(sent).map((call) => [call.path, call.body])).toEqual([
       ["/v2/characters/char-bare/equipment/animations/grp-walk", { item_ids: ["item-helm"], estimate: true }],
