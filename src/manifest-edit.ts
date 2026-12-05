@@ -8,6 +8,7 @@ import type { ResolvedSpec } from "./types.ts"
 import {
   CharacterAnimationModeSchema,
   CharacterDirectionSchema,
+  CharacterEquipmentSchema,
   CharacterModeSchema,
   CharacterOutfitSchema,
   CharacterPortraitSchema,
@@ -65,6 +66,8 @@ const NewStateSchema = z
   .object({
     /** Asset id of the parent this states; must already exist. */
     of: z.string().min(1),
+    /** A bare PixelLab paperdoll base: no prompt, palette or canvas; PixelLab takes the parent's outfit apart into items. */
+    paperdoll: z.literal(true).optional(),
     paletteFromReference: z.boolean().optional(),
     canvas: z.object({ width: z.number().int().min(16).max(256), height: z.number().int().min(16).max(256) }).strict().optional(),
   })
@@ -202,6 +205,8 @@ const NewAssetSchema = z
     portrait: CharacterPortraitSchema.optional(),
     /** An existing loop re-clothed from a reference image (uploaded first). */
     outfit: CharacterOutfitSchema.optional(),
+    /** An equipment item of a `character` base or state (`slot`), or that item put on one of its loops (`item`). */
+    equipment: CharacterEquipmentSchema.optional(),
     /** Another asset of the same style, flipped; free. */
     mirror: z.string().min(1).optional(),
     /**
@@ -222,6 +227,9 @@ const NewAssetSchema = z
   })
   .refine((asset) => !(asset.state && asset.animation), {
     message: "an asset is a state or an animation — not both",
+  })
+  .refine((asset) => !(asset.equipment && (asset.revision || asset.state || asset.animation)), {
+    message: "an equipment asset is not also a revision, a state, or an animation",
   })
 
 /**
@@ -543,6 +551,8 @@ function applyEdit(raw: RawManifest, edit: SingleEdit | ManifestEdit): void {
     for (const [what, parent] of [
       ["portrait", edit.asset.portrait?.of],
       ["outfit", edit.asset.outfit?.of],
+      ["equipment", edit.asset.equipment?.of],
+      ["equipment item", edit.asset.equipment?.item],
       ["mirror", edit.asset.mirror],
     ] as const) {
       if (parent && !declaredAssets(raw).has(parent)) {

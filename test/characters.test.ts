@@ -258,6 +258,9 @@ describe("character controls", () => {
     client.complete("char-1", 10)
     await poll(provider, p.lock, p.lockPath, { intervalMs: 0, specs: p.specs })
     await fetchAssets(provider, p.specs, p.lock, p.lockPath)
+    // The entry records the size the files were drawn at, not the size planned.
+    expect(p.specs.find((s) => s.assetId === "mira")!.width).not.toBe(8)
+    expect(p.lock.entries["cast/mira"]).toMatchObject({ width: 8, height: 8 })
     p = await openProject(file, { env: false })
     await submit(provider, p.loaded, (await p.plan()).actionable, p.lock, p.lockPath, { spacingMs: 0 })
     expect(client.animated[0]).toMatchObject({

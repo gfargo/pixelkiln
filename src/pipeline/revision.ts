@@ -32,6 +32,7 @@ export async function inspectRevisionReadiness(
   // south-facing file for inspectCharacterParent to look for.
   if (spec.character?.kind === "outfit") return inspectOutfit(spec, lock, new Set())
   if (spec.character?.kind === "layer") return inspectLayer(spec, lock, new Set())
+  if (spec.character?.kind === "equipment" && spec.character.equipment?.item) return inspectEquipmentOnLoop(spec, lock, new Set())
   if (spec.character?.parentSpec) {
     const parent = await inspectCharacterParent(spec, lock, new Set())
     return parent.ready && spec.character.motionLeader ? inspectMotionLeader(spec, lock, new Set()) : parent
@@ -96,6 +97,54 @@ export function recordedAnimationGroup(
     | undefined
   const text = (value: unknown) => typeof value === "string" && value ? value : null
   return { animationGroupId: text(character?.animationGroupId), animationName: text(character?.animationName) }
+}
+
+/**
+ * What an item put on a loop is sent with: the loop's character and
+ * animation group, and the item's id, from their lockfile entries. Null
+ * when either is missing one.
+ */
+export function recordedEquipmentLink(
+  loopEntry: LockEntry | undefined,
+  itemEntry: LockEntry | undefined,
+): { characterId: string; animationGroupId: string; itemId: string } | null {
+  const loop = loopEntry?.providerMetadata?.[loopEntry.provider]?.character as { characterId?: unknown } | undefined
+  const item = itemEntry?.providerMetadata?.[itemEntry.provider]?.character as { characterId?: unknown; itemId?: unknown } | undefined
+  const { animationGroupId } = recordedAnimationGroup(loopEntry)
+  const characterId = typeof loop?.characterId === "string" && loop.characterId ? loop.characterId : null
+  const itemId = typeof item?.itemId === "string" && item.itemId ? item.itemId : null
+  if (!characterId || !animationGroupId || !itemId) return null
+  if (item?.characterId !== characterId) return null
+  return { characterId, animationGroupId, itemId }
+}
+
+/**
+ * An item put on a loop needs the loop and the item both downloaded and
+ * current, and the ids PixelLab gave them recorded, on the same character.
+ */
+async function inspectEquipmentOnLoop(spec: ResolvedSpec, lock: Lock, seen: Set<string>): Promise<RevisionReadiness> {
+  const character = spec.character!
+  const item = character.equipment!.item!
+  const loop = character.parentSpec!
+  for (const [label, dependency] of [
+    [`loop ${spec.styleId}/${loop.assetId}`, loop],
+    [`item ${spec.styleId}/${item.assetId}`, item.spec],
+  ] as const) {
+    const inspection = await inspectParent(dependency, lock, seen)
+    if (!inspection.ready) return { ready: false, reason: `${label} is not ready: ${inspection.reason}` }
+  }
+  const link = recordedEquipmentLink(
+    lock.entries[lockKey(loop.styleId, loop.assetId)],
+    lock.entries[lockKey(item.spec.styleId, item.assetId)],
+  )
+  if (!link) {
+    return {
+      ready: false,
+      reason: `loop ${loop.assetId} and item ${item.assetId} have no PixelLab character, animation group, and item id ` +
+        "recorded on the same character; generate them again",
+    }
+  }
+  return { ready: true, reason: `loop ${loop.assetId} and item ${item.assetId} are current` }
 }
 
 /**
@@ -402,6 +451,9 @@ async function inspectParent(
     if (!inputs.ready) return inputs
   } else if (spec.character?.kind === "layer") {
     const inputs = await inspectLayer(spec, lock, nextSeen)
+    if (!inputs.ready) return inputs
+  } else if (spec.character?.kind === "equipment" && spec.character.equipment?.item) {
+    const inputs = await inspectEquipmentOnLoop(spec, lock, nextSeen)
     if (!inputs.ready) return inputs
   } else if (spec.character?.parentSpec) {
     const inputs = await inspectCharacterParent(spec, lock, nextSeen)

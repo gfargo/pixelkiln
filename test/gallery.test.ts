@@ -271,6 +271,27 @@ describe("buildGallerySnapshot", () => {
     expect(by("cast/anvil")).toBeUndefined()
   })
 
+  it("tells a paperdoll base, its equipment items, and an item on a loop apart", async () => {
+    const { loaded, specs } = await project({
+      name: "cast",
+      styles: { cast: { generator: "character", outDir: "art", size: 64, mode: "v3" } },
+      assets: {
+        hero: { prompt: "a hero" },
+        "hero.bare": { state: { of: "hero", paperdoll: true } },
+        tunic: { equipment: { of: "hero.bare", slot: "top" } },
+        "hero.bare.walk": { animation: { of: "hero.bare", template: "walking-8-frames", direction: "south" } },
+        "tunic.walk": { equipment: { of: "hero.bare.walk", item: "tunic" } },
+      },
+    })
+    const { snapshot } = await buildGallerySnapshot({ loaded, specs, lock: { version: 2, entries: {} }, lockPath })
+    const by = (key: string) => snapshot.items.find((item) => item.key === key)!
+    expect(by("cast/hero.bare").character).toMatchObject({ kind: "state", paperdoll: true })
+    expect(by("cast/tunic").character).toMatchObject({ kind: "equipment", parentKey: "cast/hero.bare", equipment: { slot: "top", item: null } })
+    expect(by("cast/tunic.walk").character).toMatchObject({ kind: "equipment", parentKey: "cast/hero.bare.walk", equipment: { slot: "top", item: "tunic" } })
+    expect(by("cast/hero").character).not.toHaveProperty("equipment")
+    expect(by("cast/hero").character).not.toHaveProperty("paperdoll")
+  })
+
   it("reports a character style's engine, defaulting to standard, and none for other generators", async () => {
     const { loaded, specs } = await project({
       name: "engines",
@@ -856,6 +877,59 @@ describe("applyManifestEdit", () => {
       asset: { prompt: "sitting", revision: { mode: "image-to-image", from: "hero" }, state: { of: "hero" } },
     })
     expect(revisionAndState.success).toBe(false)
+  })
+  it("adds a paperdoll base, its items, and an item on a loop", async () => {
+    const { manifestPath } = await project({
+      name: "cast",
+      styles: { cast: { generator: "character", outDir: "art", size: 64, mode: "v3" } },
+      assets: { hero: { prompt: "a hero" } },
+    })
+    const add = async (assetId: string, asset: Record<string, unknown>) =>
+      applyManifestEdit(manifestPath, { action: "add-asset", assetId, expectedSha256: await sha256File(manifestPath), asset } as never)
+    await add("hero.bare", { styles: ["cast"], state: { of: "hero", paperdoll: true } })
+    await add("tunic", { styles: ["cast"], equipment: { of: "hero.bare", slot: "top" } })
+    await add("helm", { prompt: "an iron helmet", styles: ["cast"], equipment: { of: "hero.bare", slot: "head" } })
+    await add("hero.bare.walk", { styles: ["cast"], animation: { of: "hero.bare", template: "walking-8-frames", direction: "south" } })
+    await add("helm.walk", { styles: ["cast"], equipment: { of: "hero.bare.walk", item: "helm" } })
+    const assets = JSON.parse(await readFile(manifestPath, "utf8")).assets
+    expect(assets["hero.bare"]).toEqual({ styles: ["cast"], state: { of: "hero", paperdoll: true } })
+    expect(assets["helm.walk"]).toEqual({ styles: ["cast"], equipment: { of: "hero.bare.walk", item: "helm" } })
+    const specs = await resolveSpecs(await loadManifest(manifestPath))
+    const spec = (id: string) => specs.find((s) => s.assetId === id)!
+    expect(spec("tunic").character).toMatchObject({ kind: "equipment", equipment: { slot: "top", taken: true } })
+    expect(spec("helm").character!.equipment!.taken).toBeUndefined()
+    expect(spec("helm.walk").character).toMatchObject({ kind: "equipment", equipment: { slot: "head", item: { assetId: "helm" } } })
+  })
+
+  it("refuses equipment whose character or item is not declared, and equipment mixed with another shape", async () => {
+    const { manifestPath } = await project({
+      name: "cast",
+      styles: { cast: { generator: "character", outDir: "art", size: 64, mode: "v3" } },
+      assets: { hero: { prompt: "a hero" } },
+    })
+    await expect(applyManifestEdit(manifestPath, {
+      action: "add-asset", assetId: "tunic", expectedSha256: await sha256File(manifestPath),
+      asset: { equipment: { of: "nobody", slot: "top" } },
+    })).rejects.toThrow(/equipment source "nobody" is not declared/)
+    await expect(applyManifestEdit(manifestPath, {
+      action: "add-asset", assetId: "tunic.walk", expectedSha256: await sha256File(manifestPath),
+      asset: { equipment: { of: "hero", item: "nothing" } },
+    })).rejects.toThrow(/equipment item source "nothing" is not declared/)
+    // The loader's own rules still apply: a paperdoll base takes no prompt.
+    await expect(applyManifestEdit(manifestPath, {
+      action: "add-asset", assetId: "hero.bare", expectedSha256: await sha256File(manifestPath),
+      asset: { prompt: "bare", state: { of: "hero", paperdoll: true } },
+    })).rejects.toThrow(/paperdoll base takes no prompt/)
+    const mixed = ManifestEditSchema.safeParse({
+      action: "add-asset", assetId: "x", expectedSha256: "0".repeat(64),
+      asset: { state: { of: "hero" }, equipment: { of: "hero", slot: "top" } },
+    })
+    expect(mixed.success).toBe(false)
+    const badSlot = ManifestEditSchema.safeParse({
+      action: "add-asset", assetId: "x", expectedSha256: "0".repeat(64),
+      asset: { equipment: { of: "hero", slot: "cape" } },
+    })
+    expect(badSlot.success).toBe(false)
   })
 })
 

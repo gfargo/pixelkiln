@@ -17,7 +17,7 @@ Auth is one long-term key for everything: `Authorization: Bearer $PIXELLAB_API_K
 
 | Family | Paths | What it covers |
 |---|---|---|
-| characters | 23 | 4/8-direction characters, portraits, outfit transfer, lip-sync |
+| characters | 23 | 4/8-direction characters, portraits, outfit transfer, lip-sync, equipment |
 | single images | 14 | one-off images, inpaint, resize, rotate, background removal |
 | tiles / tilesets | 12 | top-down and sidescroller tilesets, isometric tiles |
 | objects | 10 | 1- and 8-direction objects, states, animations |
@@ -28,7 +28,8 @@ Auth is one long-term key for everything: `Authorization: Bearer $PIXELLAB_API_K
 
 pixelkiln uses the **single images** and **objects** families. The rest are
 listed so it is obvious what exists. The per-family counts above date from the
-79-path spec and were not recounted when the audio family was added.
+79-path spec and were not recounted when the audio family was added. The
+spec had 149 paths in December 2026.
 
 ---
 
@@ -88,7 +89,7 @@ not probed.
 | Endpoint | PixelKiln feature | Status | What is known (cost / sizes / shape) | Gaps (never seen) | Money at risk |
 |---|---|---|---|---|---|
 | `GET /balance` | `doctor`, `gen` balance reads, gallery | Measured live | Free. Count is at `subscription.generations` ([Reproducing these numbers](#reproducing-these-numbers)). | Only the subscription shape is documented; a credit-only account's reply is not recorded. | Low |
-| `GET /pro-flash/cost` | Pro Flash estimates for `character` and `imageProFlash` | Measured live | Free quote. For `operation=character`: image 5 up to 96px, 6 to 208px, 9 above, plus rotations; two live jobs (7 and 2) billed exactly the quote ([Characters, measured](#characters-measured)). | Quotes for `create`, `edit` and `inpaint` are recorded from PixelLab's MCP `get_pro_flash_capabilities`, not from this route (roadmap, "Pro Flash for plain image create, edit, and inpaint"). | Low |
+| `GET /pro-flash/cost` | Pro Flash estimates for `character` and `imageProFlash` | Measured live | Free quote. For `operation=character`: image 5 up to 96px, 6 to 208px, 9 above, plus rotations; two live jobs (7 and 2) billed exactly the quote ([Characters, measured](#characters-measured)). | Quotes for `create`, `edit` and `inpaint` are recorded from PixelLab's MCP `get_pro_flash_capabilities`, not from this route (roadmap, "Pro Flash for plain image create, edit, and inpaint"). The same capabilities are now at REST `GET /pro-flash/capabilities` (December 2026). | Low |
 | `GET /background-jobs/{id}` | every job poll; where the billed amount is read | Measured live | `usage` at the top level and again at `last_response.billing_usage`; confirmed for a `map` object (1), a standard character base (1) and the skeleton jobs ([Limits and billing](#limits-and-billing)). | Jobs are deleted 8 hours after finishing, so a bill not read in time is lost (the v3 base bill was). | Low |
 | `POST /create-image-pixflux` | `pixflux` | Measured live | 1 generation, PNG inline, about 10 s; `color_image` is a hard palette lock (130 badges, 65 of 65 in each set) ([Single-image generators, measured](#single-image-generators-measured)). Ran in `benchmarks/provider-environments/pixellab`. `init_image` with `init_image_strength` 30, 100, 300 and 800 each billed the usual 1 (November 2026; see [Init images](#init-images-measured)). `outline`, `shading`, `detail`, `text_guidance_scale`, `direction`, `isometric` and `background_removal_task` each accepted at the usual 1 ([pixflux style controls](#pixflux-style-controls-measured)). | `view` is sent but its effect is unmeasured. | Low |
 | `POST /map-objects` (+ `GET /map-objects/{id}`, falling back to `GET /objects`) | `map` | Measured live | 1 generation, job about 30 s; the job record expires after 8 hours but the image survives ([Object lifecycle](#object-lifecycle)). `color_image` returns 500. `init_image` at the same four strengths billed 1 each (November 2026; see [Init images](#init-images-measured)). | The `scene` field (`background_image` + inpainting): "Unverified until a real call is billed" ([GENERATORS.md](./GENERATORS.md), `map`). | Low |
@@ -162,10 +163,16 @@ not probed.
 | `POST /vfx`, lite artist, animated sprite | `pixelkiln vfx --description --sprite-frames`, `vfx` block `spriteFrames` | Measured live | Four effects around a 108px walk cycle (4-, 8- and 12-frame, strip and GIF) were each quoted 2 and billed 2, 2, 2 and 4, the last at the 2× ceiling ([Animated sprites](#vfx-animated-sprites-measured), November 2026). | Pro bills; a still sprite's bill. | Low |
 | `POST /vfx`, pro artist, still sprite | same | Measured live | Pro with no sprite billed exactly 6 (quoted 6, 8 frames); pro around a 64px still sprite billed exactly 8 (quoted 8, 14 frames) ([Remaining routes, measured](#remaining-routes-measured-november-2026)). | An `effect_id` change and `game_pack`. | Medium |
 | MCP `tools/call` `vfx_workbench` at `api.pixellab.ai/mcp` | `pixelkiln vfx`, `vfx` block `preset` or `recipe` | Measured live | Free on a subscription; same recipe re-rendered byte-identical; exports a sheet, GIF, atlas and optional game pack ([VFX workbench (MCP only), measured](#vfx-workbench-mcp-only-measured), October 2026). | "Busy, retry" is the only recorded error; a `character:` or `gallery:` sprite reference (an `object:<id>` reference and local prop sprites rendered, November 2026). | Low |
-| `POST /create-image-pixen`, `/create-image-bitforge` | none | Not wrapped | Each 1 generation; bitforge returned blobs for a simple prompt ([Single-image generators, measured](#single-image-generators-measured)). | n/a | n/a |
+| `POST /create-image-pixen`, `/edit-image-pixen`, `/enhance-pixen-prompt`, `/create-image-bitforge` | none | Not wrapped | Create: 1 generation; bitforge returned blobs for a simple prompt ([Single-image generators, measured](#single-image-generators-measured)). Pixen edit (one frame, 1 generation, input up to 256px a side, sides multiples of 4) and the prompt enhancer are new since November 2026 ([Upstream additions](#upstream-additions-december-2026)). | n/a | n/a |
 | `POST /rotate`, `/resize`, `/image-to-pixelart` | none | Not wrapped | Each 1 generation; all three break a locked palette ([Post-processing utilities, measured](#post-processing-utilities-measured)). | n/a | n/a |
 | `POST /inpaint`, `/edit-image` (not v2 or v3) | none | Not wrapped | "Untouched by any of this" ([Not yet explored](#not-yet-explored)). | n/a | n/a |
-| `POST /generate-with-style-v2`, `/create-8-direction-object` | none | Not wrapped | Style transfer at 20 before the cut, not re-measured; `objectPro` covers the 8-direction object. | n/a | n/a |
+| `POST /generate-with-style-v2`, `/create-8-direction-object` | none | Not wrapped | Style transfer at 20 before the cut, not re-measured; it now takes a `style_description`, and is the MCP's `create_image_pro_from_style` (10, 15 or 25 a call). `objectPro` covers the 8-direction object. | n/a | n/a |
+| `POST /generate-8-rotations-v3`, `/image-to-text` | none | Not wrapped | New since November 2026: rotate a loose sprite into 8 directions, keeping any you drew (`direction_images`); and describe an image as a prompt, for a fraction of a generation by the schema ([Upstream additions](#upstream-additions-december-2026)). | n/a | n/a |
+| `POST /create-tiles-pro`, `tile_feature: "roads" \| "building"`, `keep_terrain_from` | none | Not wrapped | New since November 2026: an 18-piece road set and a building kit, each with placement rules, and a tileset that keeps one terrain of another pixel for pixel. Prices from the MCP descriptions: roads 10 to 25, kit 10 with `layout: "materials"` ([Upstream additions](#upstream-additions-december-2026)). | n/a | n/a |
+| `POST /create-room`, `GET /rooms`, `/rooms/{id}`, `POST /rooms/{id}/cut-out-furniture`, `GET /rooms/{id}/kit.zip` | none | Not wrapped | New since November 2026: one furnished 7×6-cell room, 20 generations (25 at 48 or 64px tiles), furniture cut-out 10 more, by the MCP description ([Upstream additions](#upstream-additions-december-2026)). | n/a | n/a |
+| `/characters/{id}/equipment` (+ `items`, `animations/{group}`, `export`), `create-character-state` `paperdoll_base` | `state.paperdoll`, `equipment` | Measured live | December 2026, on a 64px v3 character: the paperdoll state billed 10 and its automatic take-apart 18 (six items: bottoms, shoes, top, waist, back, hair); a drawn helmet was quoted and billed 6 and grew the canvas from 64 to 100px, padded evenly (+18 each side); putting items on a two-direction, 8-frame walk was quoted 9 an item, and 0 for the helmet, which billed nothing. Then through `pixelkiln gen` (base, paperdoll, taken top, drawn helmet, walk, both items on the walk): 37 generations against a plan of 73. The take-apart billed 12 for six items, the helmet 6 and grew the canvas to 96px (+16 each side), the top on a one-direction walk 6, and the helmet on it 0; the next `plan` was all up to date. A third run (the site's equipment panel: a paperdoll, eight taken items, a drawn helmet and trousers, south and east 6-frame walks, every item on both) billed 151: the take-apart 21 for eight items, the drawn items 6 each, 6 for each cloth item on each walk direction at 100px, hair 0 on the south walk and 6 on the east, the helmet 0. A fourth, a fresh paperdoll alone, billed 10 for the state and 10 for a five-item take-apart, though the take-apart's `estimate`, asked once it had finished, quoted 26; so PixelKiln records only the state's bill. PixelLab also refuses that quote once a drawn item has grown the canvas ("Rotation 9 is 100x100 but rotation 1 is 64x64"). Each item's layers come from `GET .../equipment`; a loop's frames from the export ZIP ([Upstream additions](#upstream-additions-december-2026)). | `fit-hair` (quoted 6), `recolour`, `wear`; other sizes; the take-apart price formula; why its quote after the fact (26) is above its bill (10). | Medium |
+| `POST /{characters\|objects}/{id}/canvas`, `/duplicate`, `/ungroup`; `GET /{characters\|objects}/{id}/zip`, `/spritesheet`, `/aseprite`, `/gif` | none | Not wrapped | New since November 2026 and free by the schema: resize a canvas around the pivot, copy a state, split a state off, and PixelLab's own exports. PixelKiln's `pack` writes its own sheets and atlases. | n/a | n/a |
+| `GET /vfx/effects`, `DELETE /vfx/effects/{id}`, `GET /pro-flash/capabilities` | none | Not wrapped | Called live in December 2026, free, HTTP 200: the saved-effects list (paged by `cursor_updated_at` and `cursor_id`) and Pro Flash's presets and supported controls, which used to be MCP only. | n/a | n/a |
 | `POST /animate-with-text-v2`, `/generate-8-rotations-v2`, `/tilesets`, `/tilesets-sidescroller`, legacy `/animate-with-skeleton` | none | Not wrapped | PixelKiln calls the `/create-tileset*` aliases, not `/tilesets*`; the legacy skeleton route takes exactly 3 frames (roadmap, "The legacy `/animate-with-skeleton`"). | n/a | n/a |
 | Character lip-sync, vocal animation, talking GIF, `portrait_to_character` | none | Not wrapped | Named out of scope in [PIXELLAB.md](./PIXELLAB.md). | n/a | n/a |
 
@@ -1805,6 +1812,78 @@ Seen but not changed:
   removes it.
 - Deleting a character state leaves its base, and deleting a character takes
   its animations (`animations_deleted` in the reply).
+
+## Upstream additions, December 2026
+
+On 5 December 2026 PixelLab's MCP server listed 157 tools and its OpenAPI
+document 149 paths. Both were compared with what PixelKiln calls. Only
+character equipment, below, has been billed through PixelKiln since (see its
+[ledger row](#validation-ledger)). Prices are PixelLab's own, from its
+schema or its MCP tool descriptions, until a row in the
+[validation ledger](#validation-ledger) says otherwise.
+
+**New routes**
+
+- **Character equipment** (`/characters/{id}/equipment/*`, MCP
+  `character_equipment`, experimental). An item (hair, headwear, a belt) is
+  drawn once on every rotation and kept as its own transparent layer per
+  direction and frame, so a game can swap it at run time. `items` makes one,
+  `wear` and `PATCH` put it on or take it off, `recolour` recolours it,
+  `animations/{group}` puts the worn items on a loop, `fit-hair` redraws hair
+  under a hat, `take-apart` splits a clothed character's outfit into items,
+  and `export` downloads them. It works best on a paperdoll base: a
+  `create-character-state` call with `paperdoll_base: true` makes the same
+  character bare as a new character, then takes the original's outfit apart
+  onto it. Making, fitting, dressing and taking apart are paid (Tier 1 and
+  up, the cost in the reply); the rest are free.
+- **Rooms** (`/create-room`, `/rooms/*`). One 7×6 room of 32px floor cells,
+  top-down (256×256), isometric or oblique, furnished for a theme, with
+  doorways placed so rooms join. 20 generations, 25 with 48 or 64px tiles;
+  `cut-out-furniture` makes the furniture movable pieces for 10 more, and
+  `kit.zip` downloads the layers.
+- **Connected sets from `create-tiles-pro`.** `tile_feature: "roads"` makes an
+  18-piece road set (straights, corners, T-junctions, a crossroads,
+  dead-ends, ground) with N/E/S/W edge rules; `"building"` makes a building
+  kit (floor, walls one to three tiles high, doorways, pillar, stairs, two
+  kinds of roof); `"tileset"` makes a terrain transition.
+  `keep_terrain_from` plus `keep_terrain` draws a set that keeps one terrain
+  of an earlier set pixel for pixel, so the two join. The MCP prices roads at
+  10 to 25 by sheet size and a `materials` kit at 10.
+- **Pixen.** `edit-image-pixen` edits one frame from a sentence for 1
+  generation (input up to 256px a side, output up to 65,536px², every side a
+  multiple of 4). `enhance-pixen-prompt` rewrites a description for
+  `create-image-pixen`, which this file measured at 1 generation with the
+  best raw detail of the 1-generation models.
+- **Loose-sprite rotation.** `generate-8-rotations-v3` (MCP `rotate_image`)
+  turns one sprite into 8 directions and keeps any you send in
+  `direction_images`. The MCP prices it at ceil(w×h×8 / 65,536), minimum 1.
+- **`image-to-text`** describes an image as a ready prompt, or answers a
+  question about it, for a fraction of a generation.
+- **Free asset upkeep.** `canvas` resizes a character's or object's canvas
+  around its pivot without scaling; `duplicate` copies a state; `ungroup`
+  splits a state off into its own character; `zip`, `spritesheet`,
+  `aseprite` and `gif` export one. `GET /vfx/effects` lists saved effects and
+  `GET /pro-flash/capabilities` returns Pro Flash's presets; both answered
+  200 live.
+
+**New fields on routes PixelKiln already calls**
+
+| Route | Field | What it does |
+|---|---|---|
+| `/animate-character` | `template_action` | One of the website's ten template actions (`walking`, `running`, `full sprinting`, `idle breathing`, `punch`, `left punch`, `high kick`, `swoop kick`, `two punch combo`, `uppercut`) on `pixminimax` or `v3`; the motion is written per direction |
+| `/animate-character`, `/objects/{id}/animations` | `direction_prompts` | One prompt per direction, all eight, on `v3` or `pixminimax`; kept with the group for later directions; not with `enhance_prompt` |
+| `/animate-character` | `motion_adjustments` | The website's motion sliders, for a `skeleton-v3` template loop; a group keeps one set |
+| `/create-character-v3` | `direction_images` | Sprites already drawn for other directions, used as drawn; all of them imports the character for 0.25 |
+| `/create-character-state` | `paperdoll_base` | Makes a paperdoll base for equipment (above) |
+| `/create-character-pro`, `/generate-with-style-v2` | `style_description` | A free-text style hint |
+| `/create-image-pixflux` | `negative_description` | What to keep out |
+| Pro Flash routes, `/create-ui-asset` | `project_id` | Links the result to a PixelLab game project |
+
+**MCP only.** The `sandbox_*`, `agent_*` and `chat_*` tools drive PixelLab's
+Game Builder sandbox and its agents, `save_to_asset` writes a workbench fix
+back into a character, object or tileset, and `wait_for_jobs` and
+`cancel_job` manage queued work. PixelKiln has no use for the first three
+groups; see [PIXELLAB.md](./PIXELLAB.md#four-ways-to-drive-pixellab-and-why-this-one).
 
 ## Reproducing these numbers
 

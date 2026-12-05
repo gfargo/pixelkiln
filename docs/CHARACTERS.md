@@ -649,6 +649,76 @@ regenerated. It takes no `state`, `animation`, `portrait`, `reference`, or
 `concept` (those describe a different shape or belong on a base); a
 reference image change alone also makes it stale.
 
+## Equipment
+
+PixelLab can keep a character's clothes and gear as separate items. Each item
+is a transparent layer for every direction, and for every frame of each loop
+it is put on, so a game can swap gear at run time. PixelKiln drives it with
+two shapes: a paperdoll base, and `equipment` assets. The feature is marked
+experimental upstream.
+
+```jsonc
+"ranger":      { "prompt": "adult human ranger, red tunic, grey trousers, brown boots" },
+"ranger-bare": { "state": { "of": "ranger", "paperdoll": true } },
+"tunic":       { "equipment": { "of": "ranger-bare", "slot": "top" } },
+"helm":        { "prompt": "a round iron helmet with a nose guard", "equipment": { "of": "ranger-bare", "slot": "head" } },
+"bare-walk":   { "animation": { "of": "ranger-bare", "template": "walking-8-frames", "direction": "south" } },
+"helm-walk":   { "equipment": { "of": "bare-walk", "item": "helm" } }
+```
+
+- **A paperdoll base** is a state with `"paperdoll": true` and no prompt.
+  PixelLab draws the parent bare (underwear, barefoot, bald) as a new
+  character, then takes the parent's outfit apart into items the bare
+  character wears. The asset is downloaded once both jobs are done, and the
+  lockfile records the items, slot by slot.
+- **An item** is `equipment` with `of` a base or state and a `slot`: `head`,
+  `hair`, `top`, `bottoms`, `shoes`, `shoulders`, `back`, `arms`, `hands`,
+  `waist`, or for four-legged characters `tack`, `saddle`, `barding`,
+  `legwear`. With no prompt it is the item the take-apart left in that slot,
+  free. With a prompt PixelLab draws a new one. Its files are one PNG per
+  direction, named like a base's.
+- **An item on a loop** is `equipment` with `of` a loop and `item` the item
+  asset. Its files are that loop's frames of the item alone. The item must
+  belong to the character the loop animates.
+
+Stack the layers over the bare base from bottom to top in PixelLab's order:
+bottoms, shoes, top, waist, back, hands, arms, shoulders, hair, head.
+
+**The canvas grows.** A head, hair or back item first gives the character
+room above its head. Two helmets on two 64px characters grew them to
+100×100 and to 96×96. PixelLab pads every side evenly, so the art moved by
+the same amount each way (18px, then 16px), and its rotations and later
+items, loops and layers are all drawn at the new size. Files PixelKiln
+downloaded before the growth stay at the old size; centre them on the new
+canvas to line them up. In one run this does not happen: a loop waits for
+the drawn head, hair and back items of its character (taken items do not
+grow the canvas), and follows them in a later wave. The lockfile records the
+width and height the files were drawn at, and an item's provider metadata
+has the character's `canvas` too.
+
+**Cost.** Every paid step is quoted by PixelLab first, for free, and
+PixelKiln refuses to send one quoted above its plan.
+
+| Step | Planned | Measured (December 2026, 64px v3 character) |
+|---|---:|---|
+| Paperdoll base | the state's Pro tier ×4 (40 at 64px) | the state billed 10, then the take-apart 18 for six items; through PixelKiln, 10 and 12 for six items, 10 and 21 for eight, and 10 and 10 for five |
+| Item from the outfit | 0 | free |
+| Drawn item | four fifths of the Pro tier (8 at 64px) | 6 each time: a helmet three times, full trousers once |
+| Item on a loop | the same, for every 8 frames | 9 for a two-direction 8-frame walk at 100px; 6 for a tunic on one direction of an 8-frame walk at 96px; 6 for each cloth item on one direction of a 6-frame walk at 100px, sixteen times; hair 0 on the south walk and 6 on the east; a helmet was free every time, moved with the frames instead of drawn |
+
+PixelLab starts the take-apart by itself, so nothing quotes it before it
+runs, and the state's job does not carry its bill: the lockfile records only
+the state's 10 for a paperdoll base, and the balance is the only record of
+the rest. Asking for the take-apart's quote once it has finished is no
+stand-in: on a fresh 64px character it quoted 26 for a take-apart that
+billed 10 (five items), and once a drawn head, hair, or back item has grown
+the canvas PixelLab refuses to quote it at all. The 40 planned covers every
+take-apart measured.
+
+The whole example above, run live through `pixelkiln gen` in December 2026,
+spent 37 generations against a plan of 73, and the next `plan` showed all
+seven assets up to date.
+
 ## Paperdoll layers
 
 A `layer` asset draws its prompt as clothing over frames you already have and
@@ -781,7 +851,12 @@ for single images: `despeckle` and `key-skin`.
   manifest-only write "+ New revision" does — nothing is spent until the
   new entry is generated, and `plan` reports it `blocked` until its parent
   is downloaded, same as one added by hand. `objectPro` families get the
-  same two buttons; see [`objectPro`](./GENERATORS.md#objectpro).
+  same two buttons; see [`objectPro`](./GENERATORS.md#objectpro). A
+  `character` base or state also offers "+ Equipment item" (a slot, and a
+  description or, on a paperdoll base, none to take the worn item), "+ New
+  state" has a **bare paperdoll base** box, and a loop's drawer offers
+  "+ Put an item on this loop", listing the items of the character it
+  animates. See [Equipment](#equipment).
 - **The family view.** Any family member's drawer has a **Family view**
   button under **Character**. It opens one sheet for the whole family:
   - A turntable shows the base, or any of its states, one rotation at a

@@ -22,6 +22,7 @@ import {
   type MediaType as MediaKind,
 } from "../media.ts"
 import { shouldPersistSourceUrl } from "../source-url.ts"
+import { pngSize } from "./init.ts"
 import { applyPostprocess, CLEAN_DAMAGE_SHARE, postprocessCurrent, postprocessFor } from "./postprocess.ts"
 
 export interface FetchResult {
@@ -184,6 +185,10 @@ export async function fetchAssets(
       }
 
       const outputs: LockOutput[] = []
+      // The size the first PNG was written at. A PixelLab character can be
+      // drawn larger than planned (a head, hair, or back item grows its
+      // canvas), and the entry records the files as they are.
+      let drawnSize: { width: number; height: number } | null = null
       let wrote = false
       const wanted = postprocessFor(spec)
       const reapply = entry.status === "downloaded" && !postprocessCurrent(entry, spec)
@@ -362,6 +367,7 @@ export async function fetchAssets(
             mediaType,
             ...(rawHash ? { raw: rawHash } : {}),
           })
+          if (!drawnSize && mediaType === MediaType.PNG) drawnSize = pngSize(buf)
           // Record the intended rename before performing it. If the process
           // dies in either half of this two-step commit, the next repair sees
           // a missing recorded output and safely downloads it again; it never
@@ -421,6 +427,7 @@ export async function fetchAssets(
           error: null,
           supersededOutputs: [],
           postprocess: wanted,
+          ...(spec.generator === "character" && drawnSize ? drawnSize : {}),
         })
         result.downloaded++
       } catch (err) {

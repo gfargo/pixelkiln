@@ -1,0 +1,247 @@
+{
+  "$schema": "../../schema/manifest.schema.json",
+  "name": "equipment-example",
+  "styles": {
+    "cast": {
+      "generator": "character",
+      "mode": "v3",
+      "outDir": "art",
+      "view": "low top-down",
+      "size": 64
+    }
+  },
+  "assets": {
+    "wayfarer": {
+      "prompt": "adult human sellsword with adult proportions, slim and lean with a small head and long legs, calm friendly face, long auburn hair tied back in a ponytail, polished steel pauldrons on both shoulders, a sky-blue quilted gambeson tunic, a brown leather belt with a brass buckle and a small pouch, brown leather bracers on the forearms, charcoal grey trousers, tall brown leather boots, a dark green cloak hanging down the back, no weapons, no hat, neutral standing pose with arms held slightly away from the body"
+    },
+    "wayfarer.bare": {
+      "state": {
+        "of": "wayfarer",
+        "paperdoll": true
+      }
+    },
+    "hair": {
+      "equipment": {
+        "of": "wayfarer.bare",
+        "slot": "hair"
+      }
+    },
+    "pauldrons": {
+      "equipment": {
+        "of": "wayfarer.bare",
+        "slot": "shoulders"
+      }
+    },
+    "gambeson": {
+      "equipment": {
+        "of": "wayfarer.bare",
+        "slot": "top"
+      }
+    },
+    "belt": {
+      "equipment": {
+        "of": "wayfarer.bare",
+        "slot": "waist"
+      }
+    },
+    "bracers": {
+      "equipment": {
+        "of": "wayfarer.bare",
+        "slot": "arms"
+      }
+    },
+    "trousers": {
+      "equipment": {
+        "of": "wayfarer.bare",
+        "slot": "bottoms"
+      }
+    },
+    "boots": {
+      "equipment": {
+        "of": "wayfarer.bare",
+        "slot": "shoes"
+      }
+    },
+    "cloak": {
+      "equipment": {
+        "of": "wayfarer.bare",
+        "slot": "back"
+      }
+    },
+    "helm": {
+      "prompt": "a polished steel barbute helmet with a T-shaped visor opening",
+      "equipment": {
+        "of": "wayfarer.bare",
+        "slot": "head"
+      }
+    },
+    "walk": {
+      "animation": {
+        "of": "wayfarer.bare",
+        "template": "walking",
+        "clean": true,
+        "directions": [
+          "south",
+          "east"
+        ]
+      }
+    },
+    "trousers.walk.south": {
+      "equipment": {
+        "of": "walk.south",
+        "item": "trousers"
+      }
+    },
+    "boots.walk.south": {
+      "equipment": {
+        "of": "walk.south",
+        "item": "boots"
+      }
+    },
+    "gambeson.walk.south": {
+      "equipment": {
+        "of": "walk.south",
+        "item": "gambeson"
+      }
+    },
+    "belt.walk.south": {
+      "equipment": {
+        "of": "walk.south",
+        "item": "belt"
+      }
+    },
+    "bracers.walk.south": {
+      "equipment": {
+        "of": "walk.south",
+        "item": "bracers"
+      }
+    },
+    "pauldrons.walk.south": {
+      "equipment": {
+        "of": "walk.south",
+        "item": "pauldrons"
+      }
+    },
+    "cloak.walk.south": {
+      "equipment": {
+        "of": "walk.south",
+        "item": "cloak"
+      }
+    },
+    "hair.walk.south": {
+      "equipment": {
+        "of": "walk.south",
+        "item": "hair"
+      }
+    },
+    "helm.walk.south": {
+      "equipment": {
+        "of": "walk.south",
+        "item": "helm"
+      }
+    },
+    "trousers.walk.east": {
+      "equipment": {
+        "of": "walk.east",
+        "item": "trousers"
+      }
+    },
+    "boots.walk.east": {
+      "equipment": {
+        "of": "walk.east",
+        "item": "boots"
+      }
+    },
+    "gambeson.walk.east": {
+      "equipment": {
+        "of": "walk.east",
+        "item": "gambeson"
+      }
+    },
+    "belt.walk.east": {
+      "equipment": {
+        "of": "walk.east",
+        "item": "belt"
+      }
+    },
+    "bracers.walk.east": {
+      "equipment": {
+        "of": "walk.east",
+        "item": "bracers"
+      }
+    },
+    "pauldrons.walk.east": {
+      "equipment": {
+        "of": "walk.east",
+        "item": "pauldrons"
+      }
+    },
+    "cloak.walk.east": {
+      "equipment": {
+        "of": "walk.east",
+        "item": "cloak"
+      }
+    },
+    "hair.walk.east": {
+      "equipment": {
+        "of": "walk.east",
+        "item": "hair"
+      }
+    },
+    "helm.walk.east": {
+      "equipment": {
+        "of": "walk.east",
+        "item": "helm"
+      }
+    },
+    "trousers.walk.west": {
+      "mirror": "trousers.walk.east"
+    },
+    "boots.walk.west": {
+      "mirror": "boots.walk.east"
+    },
+    "gambeson.walk.west": {
+      "mirror": "gambeson.walk.east"
+    },
+    "belt.walk.west": {
+      "mirror": "belt.walk.east"
+    },
+    "bracers.walk.west": {
+      "mirror": "bracers.walk.east"
+    },
+    "pauldrons.walk.west": {
+      "mirror": "pauldrons.walk.east"
+    },
+    "cloak.walk.west": {
+      "mirror": "cloak.walk.east"
+    },
+    "hair.walk.west": {
+      "mirror": "hair.walk.east"
+    },
+    "helm.walk.west": {
+      "mirror": "helm.walk.east"
+    },
+    "breeches": {
+      "prompt": "charcoal grey wool trousers, full length, tucked into the boots",
+      "equipment": {
+        "of": "wayfarer.bare",
+        "slot": "bottoms"
+      }
+    },
+    "breeches.walk.south": {
+      "equipment": {
+        "of": "walk.south",
+        "item": "breeches"
+      }
+    },
+    "breeches.walk.east": {
+      "equipment": {
+        "of": "walk.east",
+        "item": "breeches"
+      }
+    },
+    "breeches.walk.west": {
+      "mirror": "breeches.walk.east"
+    }
+  }
+}

@@ -1,6 +1,7 @@
 import { addAssetAndOpen, defaultLoopMode, showSaveError, SKELETON_WORDS, SKELETON_WORDS_FRAMES, syncSkeletonOption } from "./form-kit.ts"
 import { S, el, field, fmtCost, numberInput, numberOrNull, postEdit, projectOf, splitTags, ui } from "./core.ts"
 import { render, renderDrawer } from "./drawer.ts"
+import { EQUIPMENT_SLOTS } from "../../../equipment-slots.ts"
 
 /**
  * A new pose or outfit of `item`, an existing `character`/`objectPro` base
@@ -20,7 +21,24 @@ export function newStateForm(item) {
   const width = numberInput(null, 'parent’s'), height = numberInput(null, 'parent’s');
   const row1 = el('div', 'row');
   row1.append(field('new asset id', id), field('canvas width', width), field('canvas height', height));
-  form.append(row1, field('what changes', prompt, 'The style still adds its prefix and suffix.'), paletteField);
+  const promptField = field('what changes', prompt, 'The style still adds its prefix and suffix.');
+  form.append(row1, promptField, paletteField);
+  // A bare paperdoll base is PixelLab's own: no prompt, and the parent's canvas and colours.
+  const paperdoll = item.character && item.character.generator === 'character' ? el('input') : null;
+  if (paperdoll) {
+    paperdoll.type = 'checkbox';
+    const paperdollField = el('label', 'field check');
+    paperdollField.append(paperdoll, el('span', null, 'bare paperdoll base: PixelLab draws the parent bare and takes its outfit apart into equipment items'));
+    form.append(paperdollField);
+    const canvasFields = [width.closest('.field') ?? width, height.closest('.field') ?? height];
+    paperdoll.onchange = () => {
+      const bare = paperdoll.checked;
+      promptField.style.display = bare ? 'none' : '';
+      paletteField.style.display = bare ? 'none' : '';
+      for (const f of canvasFields) (f as HTMLElement).style.display = bare ? 'none' : '';
+      prompt.required = !bare;
+    };
+  }
   const actions = el('div', 'actions');
   const save = el('button', 'primary', 'Create state'); save.type = 'submit';
   const cancel = el('button', null, 'Cancel'); cancel.type = 'button'; cancel.onclick = () => { ui.editing = null; renderDrawer(); };
@@ -31,10 +49,13 @@ export function newStateForm(item) {
     e.preventDefault();
     save.disabled = true; msg.className = 'msg'; msg.textContent = 'saving…';
     const state: any = { of: item.assetId };
-    if (paletteFromReference.checked) state.paletteFromReference = true;
+    const bare = Boolean(paperdoll && paperdoll.checked);
+    if (bare) state.paperdoll = true;
+    if (!bare && paletteFromReference.checked) state.paletteFromReference = true;
     const w = numberOrNull(width), h = numberOrNull(height);
-    if (w !== null && h !== null) state.canvas = { width: w, height: h };
-    const asset = { prompt: prompt.value, styles: [item.styleId], state };
+    if (!bare && w !== null && h !== null) state.canvas = { width: w, height: h };
+    const asset: any = { styles: [item.styleId], state };
+    if (!bare) asset.prompt = prompt.value;
     try {
       const body: any = { action: 'add-asset', assetId: id.value.trim(), expectedSha256: pr!.manifestSha256, asset };
       if (item.project) body.project = item.project;
@@ -158,6 +179,114 @@ export function newAnimationForm(item) {
     }
   };
   setTimeout(() => id.focus(), 0);
+  return form;
+}
+
+/**
+ * An equipment item of `item`, a `character` base or state on PixelLab. With
+ * a description PixelLab draws the item (paid, quoted first); left empty it
+ * is the item a paperdoll base's take-apart left in that slot (free).
+ */
+export function newEquipmentForm(item) {
+  const pr = projectOf(item);
+  const form = el('form', 'edit');
+  form.append(el('h3', null, 'New equipment item of ' + item.assetId));
+  const id = el('input'); id.type = 'text'; id.placeholder = 'asset-id'; id.required = true; id.autocomplete = 'off';
+  id.pattern = '[^\\/\\\\]+';
+  const slot = el('select');
+  for (const name of EQUIPMENT_SLOTS) slot.append(new Option(name, name));
+  slot.value = 'top';
+  const prompt = el('textarea'); prompt.placeholder = 'e.g. "a round iron helmet with a nose guard", or empty to take the item already worn';
+  const row1 = el('div', 'row');
+  row1.append(field('new asset id', id), field('slot', slot));
+  form.append(
+    row1,
+    field(
+      'item',
+      prompt,
+      item.character.paperdoll
+        ? 'Empty takes the item this paperdoll base was wearing in that slot, free. A description draws a new one (paid, quoted first). Head, hair and back items can grow the canvas; make them before loops.'
+        : 'Describe the item to draw (paid, quoted first). Head, hair and back items can grow the canvas; make them before loops. To take an item the character already wears, add it to a paperdoll base instead.',
+    ),
+  );
+  if (!item.character.paperdoll) prompt.required = true;
+  const actions = el('div', 'actions');
+  const save = el('button', 'primary', 'Create item'); save.type = 'submit';
+  const cancel = el('button', null, 'Cancel'); cancel.type = 'button'; cancel.onclick = () => { ui.editing = null; renderDrawer(); };
+  const msg = el('span', 'msg');
+  actions.append(save, cancel, msg);
+  form.append(actions);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    save.disabled = true; msg.className = 'msg'; msg.textContent = 'saving…';
+    const asset: any = { styles: [item.styleId], equipment: { of: item.assetId, slot: slot.value } };
+    if (prompt.value.trim()) asset.prompt = prompt.value;
+    try {
+      const body: any = { action: 'add-asset', assetId: id.value.trim(), expectedSha256: pr!.manifestSha256, asset };
+      if (item.project) body.project = item.project;
+      await addAssetAndOpen(body, { project: item.project, styleId: item.styleId }, 'Added to the manifest.');
+    } catch (err) {
+      showSaveError(msg, save, err);
+    }
+  };
+  setTimeout(() => id.focus(), 0);
+  return form;
+}
+
+/** The equipment items a loop can wear: items (not loops) of the same character as `loop`. */
+export function equipmentForLoop(loop) {
+  const parentKey = loop.character && loop.character.parentKey;
+  return S.snap.items.filter((i) =>
+    i.project === loop.project && i.styleId === loop.styleId && i.character && i.character.kind === 'equipment' &&
+    i.character.equipment && !i.character.equipment.item && i.character.parentKey === parentKey);
+}
+
+/**
+ * An equipment item put on `loop`: PixelLab draws it onto the loop's motion
+ * (paid, quoted first; a rigid item such as a helmet can be free). The item
+ * must belong to the same character the loop animates.
+ */
+export function newLoopEquipmentForm(loop) {
+  const pr = projectOf(loop);
+  const form = el('form', 'edit');
+  form.append(el('h3', null, 'Put an item on ' + loop.assetId));
+  const items = equipmentForLoop(loop);
+  if (!items.length) {
+    form.append(el('p', 'msg', 'No equipment items of this character yet. Add one from the base or state this loop animates first.'));
+    const cancel = el('button', null, 'Close'); cancel.type = 'button'; cancel.onclick = () => { ui.editing = null; renderDrawer(); };
+    const actions = el('div', 'actions'); actions.append(cancel); form.append(actions);
+    return form;
+  }
+  const id = el('input'); id.type = 'text'; id.placeholder = 'asset-id'; id.required = true; id.autocomplete = 'off';
+  id.pattern = '[^\\/\\\\]+';
+  const pick = el('select');
+  for (const i of items) pick.append(new Option(i.assetId + ' (' + i.character!.equipment!.slot + ')', i.assetId));
+  const suggest = () => { if (!id.dataset.touched) id.value = pick.value + '-' + loop.assetId; };
+  id.oninput = () => { id.dataset.touched = '1'; };
+  pick.onchange = suggest;
+  suggest();
+  const row1 = el('div', 'row');
+  row1.append(field('item', pick), field('new asset id', id));
+  form.append(row1, el('small', 'msg', 'Its frames come back as transparent layers that line up with the loop\'s own frames.'));
+  const actions = el('div', 'actions');
+  const save = el('button', 'primary', 'Put on loop'); save.type = 'submit';
+  const cancel = el('button', null, 'Cancel'); cancel.type = 'button'; cancel.onclick = () => { ui.editing = null; renderDrawer(); };
+  const msg = el('span', 'msg');
+  actions.append(save, cancel, msg);
+  form.append(actions);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    save.disabled = true; msg.className = 'msg'; msg.textContent = 'saving…';
+    const asset = { styles: [loop.styleId], equipment: { of: loop.assetId, item: pick.value } };
+    try {
+      const body: any = { action: 'add-asset', assetId: id.value.trim(), expectedSha256: pr!.manifestSha256, asset };
+      if (loop.project) body.project = loop.project;
+      await addAssetAndOpen(body, { project: loop.project, styleId: loop.styleId }, 'Added to the manifest.');
+    } catch (err) {
+      showSaveError(msg, save, err);
+    }
+  };
+  setTimeout(() => pick.focus(), 0);
   return form;
 }
 

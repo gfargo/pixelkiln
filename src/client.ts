@@ -743,6 +743,57 @@ const BackgroundJobSchema = z
 const DeleteAnimationsSchema = z
   .object({ success: z.boolean(), deleted_count: z.number().int().default(0), error: z.string().nullable().optional() })
   .passthrough()
+/** One item of `GET /characters/{id}/equipment`, as seen live in December 2026. */
+const EquipmentItemSchema = z
+  .object({
+    item_id: z.string(),
+    slot: z.string(),
+    name: z.string().nullable().optional(),
+    description: z.string().nullable().optional(),
+    worn: z.boolean().optional(),
+    status: z.string().optional(),
+    error: z.string().nullable().optional(),
+    /** Direction to a transparent PNG aligned with the character's rotation. */
+    layers: z.record(z.string()).nullable().optional(),
+  })
+  .passthrough()
+const EquipmentSchema = z
+  .object({
+    character_id: z.string(),
+    paperdoll_base: z.boolean().optional(),
+    canvas: z.object({ width: z.number(), height: z.number() }).nullable().optional(),
+    items: z.array(EquipmentItemSchema).default([]),
+    animations: z
+      .array(
+        z
+          .object({
+            animation_group_id: z.string(),
+            directions: z.array(z.string()).default([]),
+            items: z
+              .record(z.object({ on: z.array(z.string()).default([]), working: z.array(z.string()).default([]) }).passthrough())
+              .default({}),
+          })
+          .passthrough(),
+      )
+      .default([]),
+    /** Jobs still running on the character, a take-apart among them. */
+    running: z.array(z.object({ job_id: z.string().optional() }).passthrough()).default([]),
+  })
+  .passthrough()
+/** A paid equipment action, or its free `estimate`. */
+const EquipmentJobReplySchema = z
+  .object({
+    generations: z.number(),
+    job_id: z.string().optional(),
+    item_id: z.string().optional(),
+    canvas_grown: z
+      .object({ from: z.object({ width: z.number(), height: z.number() }), to: z.object({ width: z.number(), height: z.number() }) })
+      .nullable()
+      .optional(),
+  })
+  .passthrough()
+export type PixelLabEquipment = z.infer<typeof EquipmentSchema>
+export type EquipmentJobReply = z.infer<typeof EquipmentJobReplySchema>
 
 export type PixelLabCharacter = z.infer<typeof CharacterSchema>
 export type PixelLabCharacterAnimation = z.infer<typeof CharacterAnimationSchema>
@@ -1919,19 +1970,25 @@ export class PixelLabClient {
     seed?: number
     noBackground?: boolean
     targetPalette?: TargetPaletteArg
+    /** The parent bare, as a new character, with its outfit taken apart into items (a second, separately billed job). */
+    paperdollBase?: boolean
   }): Promise<{ character_id: string; background_job_id: string; usage?: PixelLabUsage | null }> {
     const raw = await this.request<unknown>("/create-character-state", {
       method: "POST",
-      body: JSON.stringify({
-        character_id: args.characterId,
-        edit_description: args.editDescription,
-        no_background: args.noBackground ?? true,
-        use_color_palette_from_reference: args.paletteFromReference ?? false,
-        ...(args.stateName ? { state_name: args.stateName } : {}),
-        ...(args.canvas ? { override_frame_size: args.canvas } : {}),
-        ...(args.seed != null ? { seed: args.seed } : {}),
-        ...targetPaletteBody(args.targetPalette),
-      }),
+      // A paperdoll base is sent as it was measured live (December 2026): an
+      // empty edit and nothing else, since PixelLab writes the bare prompt.
+      body: JSON.stringify(args.paperdollBase
+        ? { character_id: args.characterId, edit_description: "", paperdoll_base: true, no_background: args.noBackground ?? true }
+        : {
+            character_id: args.characterId,
+            edit_description: args.editDescription,
+            no_background: args.noBackground ?? true,
+            use_color_palette_from_reference: args.paletteFromReference ?? false,
+            ...(args.stateName ? { state_name: args.stateName } : {}),
+            ...(args.canvas ? { override_frame_size: args.canvas } : {}),
+            ...(args.seed != null ? { seed: args.seed } : {}),
+            ...targetPaletteBody(args.targetPalette),
+          }),
     })
     return validateResponse(CharacterSubmitSchema, raw, "create-character-state")
   }
@@ -3315,6 +3372,75 @@ export class PixelLabClient {
       { method: "DELETE" },
     )
     return validateResponse(DeleteAnimationsSchema, raw, "characters/{id}/animations")
+  }
+
+  /**
+   * `GET /characters/{id}/equipment` (experimental upstream): the items,
+   * each with a transparent layer URL per direction, which animations each
+   * is on, and what is still being made. Free. Measured December 2026; the
+   * spec documents no response schema, so this checks only the fields
+   * PixelKiln reads.
+   */
+  async getEquipment(characterId: string): Promise<PixelLabEquipment> {
+    const raw = await this.request<unknown>(`/characters/${encodeURIComponent(characterId)}/equipment`)
+    return validateResponse(EquipmentSchema, raw, "characters/{id}/equipment")
+  }
+
+  /**
+   * `POST /characters/{id}/equipment/items`: draw one item on every
+   * rotation. With `estimate`, only the price (free). Headwear, hair and back
+   * items first grow the character's canvas, evenly on every side
+   * (`canvas_grown`; 64 to 100px measured).
+   */
+  async makeEquipmentItem(
+    characterId: string,
+    args: { slot: string; description: string; name?: string; estimate?: boolean },
+  ): Promise<EquipmentJobReply> {
+    const raw = await this.request<unknown>(`/characters/${encodeURIComponent(characterId)}/equipment/items`, {
+      method: "POST",
+      body: JSON.stringify({
+        slot: args.slot,
+        description: args.description,
+        ...(args.name ? { name: args.name.slice(0, 80) } : {}),
+        ...(args.estimate ? { estimate: true } : {}),
+      }),
+    })
+    return validateResponse(EquipmentJobReplySchema, raw, "characters/{id}/equipment/items")
+  }
+
+  /**
+   * `POST /characters/{id}/equipment/animations/{group}`: draw items onto
+   * every direction of one animation they are missing from. With `estimate`,
+   * only the price (free).
+   */
+  async dressEquipmentAnimation(
+    characterId: string,
+    animationGroupId: string,
+    args: { itemIds?: string[]; estimate?: boolean },
+  ): Promise<EquipmentJobReply> {
+    const raw = await this.request<unknown>(
+      `/characters/${encodeURIComponent(characterId)}/equipment/animations/${encodeURIComponent(animationGroupId)}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ ...(args.itemIds ? { item_ids: args.itemIds } : {}), ...(args.estimate ? { estimate: true } : {}) }),
+      },
+    )
+    return validateResponse(EquipmentJobReplySchema, raw, "characters/{id}/equipment/animations/{group}")
+  }
+
+  /**
+   * `GET /characters/{id}/equipment/export`: a ZIP of the character dressed,
+   * bare, and every item as its own layer, rotations and animation frames,
+   * with `outfit.json` naming each item's folder. Free.
+   */
+  async exportEquipment(characterId: string): Promise<Buffer> {
+    const auth = this.apiKey.startsWith("Bearer ") ? this.apiKey : `Bearer ${this.apiKey}`
+    const path = `/characters/${encodeURIComponent(characterId)}/equipment/export`
+    const res = await this.http(`${BASE}${path}`, { headers: { Authorization: auth } })
+    if (!res.ok) throw new PixelLabError(`GET ${path} → ${res.status}`, res.status, await res.text())
+    const buf = Buffer.from(await res.arrayBuffer())
+    if (buf.length > MAX_DOWNLOAD_BYTES) throw new Error(`GET ${path} exceeds the ${MAX_DOWNLOAD_BYTES}-byte safety limit`)
+    return buf
   }
 
   /** Irreversible: the character, its states are separate records, and its animations. Checks `success` like `deleteObject`. */
