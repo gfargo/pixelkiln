@@ -2,7 +2,8 @@ import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { randomUUID } from "node:crypto"
 import os from "node:os"
 import path from "node:path"
-import { PixelLabClient, PixelLabError, clientFromEnv, type Base64Image, type TargetPaletteArg, type ProFlashCostOperation, type PixelLabCharacter, type PixelLabObject, type PixelLabUsage } from "../client.ts"
+import { readZip } from "../zip.ts"
+import { PixelLabClient, PixelLabError, clientFromEnv, type Base64Image, type PixelLabEquipment, type TargetPaletteArg, type ProFlashCostOperation, type PixelLabCharacter, type PixelLabObject, type PixelLabUsage } from "../client.ts"
 import { sha256 } from "../hash.ts"
 import { mcpClientFromEnv, type PixelLabMcpClient } from "../pixellab-mcp.ts"
 import {
@@ -189,7 +190,15 @@ export function characterCost(spec: ResolvedSpec): number {
     }
     return proCharacterTierCost(spec.width, spec.height)
   }
+  if (character.kind === "state" && character.state?.paperdoll) {
+    // The bare state bills like any state (10 at 64px, measured), and the
+    // take-apart that follows it on its own bills again: 18 for six items at
+    // 64px, measured once in December 2026. Nothing quotes it beforehand, so
+    // three times the state's tier stands in for it as a ceiling.
+    return proCharacterTierCost(spec.width, spec.height) * 4
+  }
   if (character.kind === "state" || character.kind === "portrait") return proCharacterTierCost(spec.width, spec.height)
+  if (character.kind === "equipment") return equipmentCost(spec)
   if (character.kind === "outfit") {
     // Measured once, live: a 2-frame, 92x92 job billed 20 (docs/ENDPOINTS.md,
     // "Characters, measured"), the floor of the 1dir tier that number would
@@ -221,6 +230,26 @@ export function characterCost(spec: ResolvedSpec): number {
     return south ? proFlashCharacterCost(south.width, south.height, true) : proFlashCharacterCost(spec.width, spec.height, false)
   }
   return proCharacterTierCost(spec.width, spec.height)
+}
+
+/**
+ * What an equipment asset is planned at. PixelLab quotes each paid step for
+ * free (`estimate`), and submit refuses a quote above this figure, so it is a
+ * ceiling the run cannot exceed:
+ *
+ * - An item taken from a paperdoll base's outfit: 0 (the take-apart paid).
+ * - A drawn item: the Pro character tier of the canvas. One measured at
+ *   64px, a helmet, quoted and billed 6 (December 2026).
+ * - An item put on a loop: the Pro tier for every 8 frames. Measured: 9 for
+ *   a two-direction, 8-frame walk at 100px (4.5 a direction), and 0 for a
+ *   helmet, which PixelLab moves with the frames instead of drawing.
+ */
+export function equipmentCost(spec: ResolvedSpec): number {
+  const equipment = spec.character?.equipment
+  if (!equipment || equipment.taken) return 0
+  const tier = proCharacterTierCost(spec.width, spec.height)
+  if (!equipment.item) return tier
+  return tier * Math.max(1, Math.ceil((spec.character!.animation?.frames ?? 8) / 8))
 }
 
 /**
@@ -430,6 +459,70 @@ interface AnimationJob {
 }
 
 /** A poll handle that carries what a later run needs to find the animation upstream. */
+/**
+ * An equipment asset's job: the character and item, the paid job when there
+ * is one (none for an item taken from the outfit, or one already on a loop),
+ * and for an item put on a loop, its animation group and direction.
+ */
+interface EquipmentJob {
+  characterId: string
+  itemId: string
+  jobId?: string
+  animationGroupId?: string
+  direction?: string
+}
+
+function encodeEquipmentJob(job: EquipmentJob): string {
+  return `character-equipment:${Buffer.from(JSON.stringify(job)).toString("base64url")}`
+}
+
+function decodeEquipmentJob(jobId: string): EquipmentJob | null {
+  if (!jobId.startsWith("character-equipment:")) return null
+  try {
+    const value = JSON.parse(Buffer.from(jobId.slice("character-equipment:".length), "base64url").toString("utf8"))
+    if (typeof value?.characterId === "string" && typeof value.itemId === "string") return value as EquipmentJob
+  } catch {
+    // Not one of ours.
+  }
+  return null
+}
+
+/**
+ * One item's frames on one direction of one animation, from PixelLab's
+ * equipment export: `outfit.json` names the item's folder and the
+ * animation's, and the frames are `frame_NNN.png` beneath them.
+ */
+export function equipmentLoopFrames(zip: Buffer, job: Pick<EquipmentJob, "itemId" | "animationGroupId" | "direction">): Buffer[] {
+  const files = readZip(zip)
+  const manifest = files.get("outfit.json")
+  if (!manifest) throw new Error("equipment export has no outfit.json")
+  const outfit = JSON.parse(manifest.toString("utf8")) as {
+    items?: Array<{ item_id?: string; folder?: string }>
+    animations?: Array<{ animation_group_id?: string; folder?: string }>
+  }
+  const itemFolder = outfit.items?.find((item) => item.item_id === job.itemId)?.folder
+  const animationFolder = outfit.animations?.find((animation) => animation.animation_group_id === job.animationGroupId)?.folder
+  if (!itemFolder || !animationFolder) {
+    throw new Error(`equipment export has no ${itemFolder ? "animation" : "item"} folder for ${itemFolder ? job.animationGroupId : job.itemId}`)
+  }
+  const prefix = `${itemFolder}/animations/${animationFolder}/${job.direction}/`
+  const frames = [...files.keys()]
+    .filter((name) => name.startsWith(prefix) && /^frame_\d+\.png$/.test(name.slice(prefix.length)))
+    .sort()
+  if (!frames.length) throw new Error(`equipment export has no frames at ${prefix}`)
+  return frames.map((name) => files.get(name)!)
+}
+
+/** Refuse a paid equipment step PixelLab quotes above what the plan budgeted. Nothing is charged for a quote. */
+function requireQuoteWithinPlan(spec: ResolvedSpec, quoted: number, what: string): void {
+  if (quoted > spec.cost) {
+    throw new Error(
+      `${spec.styleId}/${spec.assetId}: PixelLab quotes ${quoted} generations to ${what}, above the ${spec.cost} the plan ` +
+        "budgeted, so it was not sent. Nothing was charged; report the quote so the estimate can be corrected",
+    )
+  }
+}
+
 function encodeAnimationJob(job: AnimationJob): string {
   return `character-animation:${Buffer.from(JSON.stringify(job)).toString("base64url")}`
 }
@@ -657,7 +750,7 @@ export class PixelLabProvider implements Provider {
    * the id is the filename, polling is an existence check, and downloading
    * is a file read.
    */
-  private static cacheDir(namespace: "pixflux" | "outfit" | "vfx" | "layer" = "pixflux"): string {
+  private static cacheDir(namespace: "pixflux" | "outfit" | "vfx" | "layer" | "equipment" = "pixflux"): string {
     const dir = path.join(os.tmpdir(), `pixelkiln-${namespace}`)
     mkdirSync(dir, { recursive: true })
     return dir
@@ -1740,6 +1833,7 @@ export class PixelLabProvider implements Provider {
         },
       }
     }
+    if (character.kind === "equipment" && character.equipment?.item) return this.submitEquipmentOnLoop(spec, context)
     const parentId = context?.parentObjectId
     if (!parentId) {
       throw new Error(
@@ -1748,6 +1842,7 @@ export class PixelLabProvider implements Provider {
       )
     }
     if (character.kind === "state") {
+      const paperdoll = character.state?.paperdoll === true
       const res = await this.client.createCharacterState({
         characterId: parentId,
         editDescription: spec.prompt,
@@ -1757,9 +1852,24 @@ export class PixelLabProvider implements Provider {
         seed: spec.seed,
         noBackground: spec.noBackground,
         targetPalette: targetPaletteFor(spec),
+        ...(paperdoll ? { paperdollBase: true } : {}),
       })
-      return { jobId: res.character_id, metadata: { character: { kind: "state", characterId: res.character_id, parentCharacterId: parentId, mode: character.mode, directions: character.directions, backgroundJobId: res.background_job_id } } }
+      return {
+        jobId: res.character_id,
+        metadata: {
+          character: {
+            kind: "state",
+            characterId: res.character_id,
+            parentCharacterId: parentId,
+            mode: character.mode,
+            directions: character.directions,
+            backgroundJobId: res.background_job_id,
+            ...(paperdoll ? { paperdoll: true } : {}),
+          },
+        },
+      }
     }
+    if (character.kind === "equipment") return this.submitEquipment(spec, parentId)
     if (character.kind === "portrait") {
       // The parent's own local south file, not the character record: the
       // endpoint converts an arbitrary image, unrelated to createCharacter.
@@ -1937,9 +2047,181 @@ export class PixelLabProvider implements Provider {
     }
   }
 
+  /**
+   * An item of a base or state. Taken from a paperdoll base's outfit, it is
+   * found by slot and costs nothing; drawn, it is quoted first and refused
+   * above the plan, then made. Either way the item's id is what the
+   * lockfile keeps.
+   */
+  private async submitEquipment(spec: ResolvedSpec, characterId: string): Promise<{ jobId: string; metadata?: Record<string, unknown> }> {
+    const equipment = spec.character!.equipment!
+    const label = `${spec.styleId}/${spec.assetId}`
+    if (equipment.taken) {
+      const state = await this.client.getEquipment(characterId)
+      const inSlot = state.items.filter((item) => item.slot === equipment.slot && item.status !== "failed")
+      const item = inSlot.find((candidate) => candidate.worn) ?? inSlot[0]
+      if (!item) {
+        const slots = [...new Set(state.items.map((candidate) => candidate.slot))]
+        throw new Error(
+          `${label}: ${spec.character!.parentAssetId} has no ${equipment.slot} item to take` +
+            (state.running.length ? " yet; its outfit is still being taken apart, so run gen again shortly" : "") +
+            (slots.length ? `. Its items are in: ${slots.join(", ")}` : ". Give the asset a prompt to draw one instead"),
+        )
+      }
+      return {
+        jobId: encodeEquipmentJob({ characterId, itemId: item.item_id }),
+        metadata: { character: { kind: "equipment", characterId, itemId: item.item_id, slot: equipment.slot, taken: true, quoted: 0 } },
+      }
+    }
+    const quote = await this.client.makeEquipmentItem(characterId, { slot: equipment.slot, description: spec.prompt, estimate: true })
+    requireQuoteWithinPlan(spec, quote.generations, `draw this ${equipment.slot} item`)
+    const res = await this.client.makeEquipmentItem(characterId, { slot: equipment.slot, description: spec.prompt, name: spec.assetId })
+    if (!res.item_id) throw new Error(`${label}: PixelLab accepted the item but returned no item id`)
+    return {
+      jobId: encodeEquipmentJob({ characterId, itemId: res.item_id, ...(res.job_id ? { jobId: res.job_id } : {}) }),
+      metadata: {
+        character: {
+          kind: "equipment",
+          characterId,
+          itemId: res.item_id,
+          slot: equipment.slot,
+          quoted: res.generations,
+          ...(res.job_id ? { backgroundJobId: res.job_id } : {}),
+          ...(res.canvas_grown ? { canvasGrown: res.canvas_grown } : {}),
+        },
+      },
+    }
+  }
+
+  /**
+   * An item put on a loop. PixelLab draws it onto every direction of the
+   * loop's animation it is missing from, so a direction a sibling asset
+   * already dressed costs nothing and sends no job.
+   */
+  private async submitEquipmentOnLoop(spec: ResolvedSpec, context?: SubmitContext): Promise<{ jobId: string; metadata?: Record<string, unknown> }> {
+    const link = context?.equipment
+    const label = `${spec.styleId}/${spec.assetId}`
+    if (!link) {
+      throw new Error(
+        `${label}: the lockfile has no PixelLab character, animation group, or item id for ${spec.character!.parentAssetId} ` +
+          `and ${spec.character!.equipment!.item!.assetId}; generate both first`,
+      )
+    }
+    const direction = spec.character!.animation!.direction
+    const state = await this.client.getEquipment(link.characterId)
+    const group = state.animations.find((candidate) => candidate.animation_group_id === link.animationGroupId)
+    const already = group?.items[link.itemId]?.on.includes(direction) ?? false
+    const base: EquipmentJob = { characterId: link.characterId, itemId: link.itemId, animationGroupId: link.animationGroupId, direction }
+    let jobId: string | undefined
+    let quoted = 0
+    if (!already) {
+      const quote = await this.client.dressEquipmentAnimation(link.characterId, link.animationGroupId, { itemIds: [link.itemId], estimate: true })
+      requireQuoteWithinPlan(spec, quote.generations, "put this item on the loop")
+      const res = await this.client.dressEquipmentAnimation(link.characterId, link.animationGroupId, { itemIds: [link.itemId] })
+      jobId = res.job_id
+      quoted = res.generations
+    }
+    return {
+      jobId: encodeEquipmentJob({ ...base, ...(jobId ? { jobId } : {}) }),
+      metadata: {
+        character: {
+          kind: "equipment",
+          characterId: link.characterId,
+          itemId: link.itemId,
+          animationGroupId: link.animationGroupId,
+          direction,
+          quoted,
+          ...(jobId ? { backgroundJobId: jobId } : {}),
+        },
+      },
+    }
+  }
+
+  /**
+   * An equipment job is done when its paid job is (if it has one). An item's
+   * layers are then read from the equipment record, one per direction; a
+   * loop's frames from PixelLab's free equipment export, which holds every
+   * item's layer for every animation frame.
+   */
+  private async pollEquipment(job: EquipmentJob, context?: PollContext): Promise<JobState> {
+    let billed: BilledAmount | null = null
+    if (job.jobId) {
+      const status = await this.client.getBackgroundJob(job.jobId).catch((err: unknown) => {
+        if (err instanceof PixelLabError && err.status === 404) return null
+        throw err
+      })
+      if (status?.status === "failed") return { status: "failed", error: "equipment job failed upstream" }
+      if (status && status.status !== "completed") return { status: "processing" }
+    }
+    // The reply's own `usage` reads 0 USD; the quote is what was charged
+    // (a helmet quoted 6, and the balance fell by 6).
+    const quoted = (context?.metadata?.character as { quoted?: unknown } | undefined)?.quoted
+    if (typeof quoted === "number") billed = { amount: quoted, unit: "generations" }
+    const state = await this.client.getEquipment(job.characterId)
+    const item = state.items.find((candidate) => candidate.item_id === job.itemId)
+    if (!item) return { status: "failed", error: `equipment item ${job.itemId} is no longer on character ${job.characterId}` }
+    if (item.status === "failed") return { status: "failed", error: `equipment item failed upstream${item.error ? `: ${item.error}` : ""}` }
+    if (item.status && item.status !== "ready") return { status: "processing" }
+    const canvas = state.canvas ? { width: state.canvas.width, height: state.canvas.height } : null
+    const metadata = {
+      character: {
+        ...((context?.metadata?.character as Record<string, unknown> | undefined) ?? {}),
+        kind: "equipment",
+        characterId: job.characterId,
+        itemId: job.itemId,
+        slot: item.slot,
+        name: item.name ?? null,
+        description: item.description ?? null,
+        canvas,
+      },
+    }
+    if (!job.animationGroupId) {
+      const layers = item.layers ?? {}
+      const directions = context?.spec?.character?.directions === 4 ? CHARACTER_DIRECTIONS_4 : CHARACTER_DIRECTIONS_8
+      const missing = directions.filter((direction) => !layers[direction])
+      if (missing.length) return { status: "failed", error: `equipment item has no layer for ${missing.join(", ")}` }
+      const sources = directions.map((direction) => ({ url: layers[direction]!, role: direction }))
+      return { status: "ready", objectId: `${job.characterId}#${job.itemId}`, sourceUrl: sources[0]!.url, sources, metadata, billed }
+    }
+    const group = state.animations.find((candidate) => candidate.animation_group_id === job.animationGroupId)
+    const on = group?.items[job.itemId]
+    if (on?.working.includes(job.direction!)) return { status: "processing" }
+    if (!on?.on.includes(job.direction!)) {
+      return { status: "failed", error: `equipment item ${job.itemId} is not on the ${job.direction} direction of animation ${job.animationGroupId}` }
+    }
+    const frames = equipmentLoopFrames(await this.client.exportEquipment(job.characterId), job)
+    const dir = PixelLabProvider.cacheDir("equipment")
+    const sources: OutputSource[] = frames.map((png, index) => {
+      const file = path.join(dir, `${job.characterId}-${job.itemId.replace(/[^A-Za-z0-9-]/g, "_")}-${job.animationGroupId}-${job.direction}-${index}.png`)
+      writeFileSync(file, png)
+      return { url: `file://${file}`, role: `frame-${String(index).padStart(2, "0")}` }
+    })
+    return {
+      status: "ready",
+      objectId: `${job.characterId}#${job.animationGroupId}#${job.itemId}`,
+      sourceUrl: sources[0]!.url,
+      sources,
+      metadata: { ...metadata, frameSet: { fps: context?.spec?.character?.animation?.fps ?? 8, count: sources.length } },
+      billed,
+    }
+  }
+
+  /**
+   * A paperdoll base is a new character whose outfit PixelLab takes apart
+   * once the bare sprite is drawn, as a second job. It is not finished, and
+   * its items are not there to take, until that job is done too.
+   */
+  private async paperdollPending(characterId: string): Promise<{ pending: boolean; equipment: PixelLabEquipment | null }> {
+    const equipment = await this.client.getEquipment(characterId)
+    const wore = (equipment as { wore_nothing?: unknown }).wore_nothing === true
+    return { pending: equipment.running.length > 0 || (!equipment.items.length && !wore), equipment }
+  }
+
   private async pollCharacter(jobId: string, context?: PollContext): Promise<JobState> {
     const animation = decodeAnimationJob(jobId)
     if (animation) return this.pollCharacterAnimation(animation, context)
+    const equipmentJob = decodeEquipmentJob(jobId)
+    if (equipmentJob) return this.pollEquipment(equipmentJob, context)
     // Metadata carries this once the pipeline's own poll.ts records it, but a
     // submission batch's own in-flight check polls with only `spec` (no
     // metadata yet on a job's first look); check both so neither caller misses it.
@@ -1952,7 +2234,15 @@ export class PixelLabProvider implements Provider {
     if (character.status !== "completed" || !character.rotation_urls) return { status: "processing" }
     const sources = rotationSources(character)
     if (!sources.length) return { status: "failed", error: "character completed with no rotation images" }
-    const backgroundJobId = (context?.metadata?.character as { backgroundJobId?: string } | undefined)?.backgroundJobId
+    const recorded = context?.metadata?.character as { backgroundJobId?: string; paperdoll?: boolean } | undefined
+    const backgroundJobId = recorded?.backgroundJobId
+    const paperdoll = recorded?.paperdoll === true || context?.spec?.character?.state?.paperdoll === true
+    let outfit: Array<{ itemId: string; slot: string; description: string | null }> | undefined
+    if (paperdoll) {
+      const { pending, equipment } = await this.paperdollPending(character.id)
+      if (pending) return { status: "processing" }
+      outfit = (equipment?.items ?? []).map((item) => ({ itemId: item.item_id, slot: item.slot, description: item.description ?? null }))
+    }
     return {
       status: "ready",
       objectId: character.id,
@@ -1970,6 +2260,8 @@ export class PixelLabProvider implements Provider {
           // Kept: this metadata replaces the submit-time `character` entry,
           // and the job id is the only way to read the bill again later.
           ...(backgroundJobId ? { backgroundJobId } : {}),
+          // What the take-apart left, slot by slot, for equipment assets to take.
+          ...(outfit ? { paperdoll: true, outfit } : {}),
         },
       },
       billed: await this.billedForJob(backgroundJobId),

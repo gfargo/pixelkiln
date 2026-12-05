@@ -137,6 +137,12 @@ export interface SubmitContext {
    */
   motionGroup?: { animationGroupId: string; animationName: string }
   /**
+   * For an equipment item put on a loop: the character that loop animates,
+   * its animation group, and the item's own id, as the lockfile recorded
+   * them for the loop and the item. The pipeline proved both current.
+   */
+  equipment?: { characterId: string; animationGroupId: string; itemId: string }
+  /**
    * Provider-owned details of the generation this submission replaces, when
    * the lockfile had one for the same asset, whatever its state. An adapter
    * that must clear upstream work before redoing it (a character animation

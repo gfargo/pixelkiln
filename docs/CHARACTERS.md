@@ -649,6 +649,70 @@ regenerated. It takes no `state`, `animation`, `portrait`, `reference`, or
 `concept` (those describe a different shape or belong on a base); a
 reference image change alone also makes it stale.
 
+## Equipment
+
+PixelLab can keep a character's clothes and gear as separate items. Each item
+is a transparent layer for every direction, and for every frame of each loop
+it is put on, so a game can swap gear at run time. PixelKiln drives it with
+two shapes: a paperdoll base, and `equipment` assets. The feature is marked
+experimental upstream.
+
+```jsonc
+"ranger":      { "prompt": "adult human ranger, red tunic, grey trousers, brown boots" },
+"ranger-bare": { "state": { "of": "ranger", "paperdoll": true } },
+"tunic":       { "equipment": { "of": "ranger-bare", "slot": "top" } },
+"helm":        { "prompt": "a round iron helmet with a nose guard", "equipment": { "of": "ranger-bare", "slot": "head" } },
+"bare-walk":   { "animation": { "of": "ranger-bare", "template": "walking-8-frames", "direction": "south" } },
+"helm-walk":   { "equipment": { "of": "bare-walk", "item": "helm" } }
+```
+
+- **A paperdoll base** is a state with `"paperdoll": true` and no prompt.
+  PixelLab draws the parent bare (underwear, barefoot, bald) as a new
+  character, then takes the parent's outfit apart into items the bare
+  character wears. The asset is downloaded once both jobs are done, and the
+  lockfile records the items, slot by slot.
+- **An item** is `equipment` with `of` a base or state and a `slot`: `head`,
+  `hair`, `top`, `bottoms`, `shoes`, `shoulders`, `back`, `arms`, `hands`,
+  `waist`, or for four-legged characters `tack`, `saddle`, `barding`,
+  `legwear`. With no prompt it is the item the take-apart left in that slot,
+  free. With a prompt PixelLab draws a new one. Its files are one PNG per
+  direction, named like a base's.
+- **An item on a loop** is `equipment` with `of` a loop and `item` the item
+  asset. Its files are that loop's frames of the item alone. The item must
+  belong to the character the loop animates.
+
+Stack the layers over the bare base from bottom to top in PixelLab's order:
+bottoms, shoes, top, waist, back, hands, arms, shoulders, hair, head.
+
+**The canvas grows.** A head, hair or back item first gives the character
+room above its head. Two helmets on two 64px characters grew them to
+100×100 and to 96×96. PixelLab pads every side evenly, so the art moved by
+the same amount each way (18px, then 16px), and its rotations and later
+items, loops and layers are all drawn at the new size. Files PixelKiln
+downloaded before the growth stay at the old size. Centre them on the new
+canvas to line them up, or make the head, hair and back items before the
+loops. The lockfile keeps the planned width and height; the size PixelLab
+drew at is in the entry's provider metadata as `canvas`.
+
+**Cost.** Every paid step is quoted by PixelLab first, for free, and
+PixelKiln refuses to send one quoted above its plan.
+
+| Step | Planned | Measured (December 2026, 64px v3 character) |
+|---|---:|---|
+| Paperdoll base | the state's Pro tier ×4 (40 at 64px) | the state billed 10, then the take-apart billed 18 for six items; through PixelKiln, 10 and 12 for six items |
+| Item from the outfit | 0 | free |
+| Drawn item | the Pro tier (10 at 64px) | a helmet billed 6, twice |
+| Item on a loop | the Pro tier for every 8 frames | 9 for a two-direction 8-frame walk at 100px; 6 for a tunic on a one-direction 8-frame walk at 96px; a helmet was free both times, moved with the frames instead of drawn |
+
+Nothing quotes the take-apart before it starts, and its bill does not come
+back with the state, so the lockfile records only the state's 10 for a
+paperdoll base. The balance is the only record of the rest. The 40 planned
+covers both measured take-aparts.
+
+The whole example above, run live through `pixelkiln gen` in December 2026,
+spent 37 generations against a plan of 73, and the next `plan` showed all
+seven assets up to date.
+
 ## Paperdoll layers
 
 A `layer` asset draws its prompt as clothing over frames you already have and

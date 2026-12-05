@@ -239,6 +239,18 @@ export function specHash(
                     : undefined,
                 }
               : undefined,
+            // An item put on a loop is drawn from that item and that loop as
+            // PixelLab holds them, so both specs' identities are its own.
+            equipment: spec.character.equipment
+              ? {
+                  slot: spec.character.equipment.slot,
+                  taken: spec.character.equipment.taken,
+                  item: spec.character.equipment.item
+                    ? { of: spec.character.equipment.item.assetId, spec: spec.character.equipment.item.spec.specHash }
+                    : undefined,
+                  loop: spec.character.equipment.item ? spec.character.parentSpec?.specHash : undefined,
+                }
+              : undefined,
             outfit: spec.character.outfit
               ? {
                   of: spec.character.parentAssetId,

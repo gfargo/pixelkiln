@@ -1436,6 +1436,10 @@
                       "height"
                     ],
                     "additionalProperties": false
+                  },
+                  "paperdoll": {
+                    "type": "boolean",
+                    "const": true
                   }
                 },
                 "required": [
@@ -2047,6 +2051,42 @@
                       "anchors"
                     ],
                     "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "of"
+                ],
+                "additionalProperties": false
+              },
+              "equipment": {
+                "type": "object",
+                "properties": {
+                  "of": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "slot": {
+                    "type": "string",
+                    "enum": [
+                      "head",
+                      "hair",
+                      "top",
+                      "bottoms",
+                      "shoes",
+                      "shoulders",
+                      "back",
+                      "arms",
+                      "hands",
+                      "waist",
+                      "tack",
+                      "saddle",
+                      "barding",
+                      "legwear"
+                    ]
+                  },
+                  "item": {
+                    "type": "string",
+                    "minLength": 1
                   }
                 },
                 "required": [

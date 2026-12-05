@@ -391,7 +391,7 @@ export function assetInStyle(
 
 /** The asset this one is generated from, whichever shape declares it. */
 export function parentAssetId(asset: Asset | undefined): string | undefined {
-  return asset?.revision?.from ?? asset?.state?.of ?? asset?.animation?.of ?? asset?.portrait?.of ?? asset?.outfit?.of
+  return asset?.revision?.from ?? asset?.state?.of ?? asset?.animation?.of ?? asset?.portrait?.of ?? asset?.outfit?.of ?? asset?.equipment?.of
 }
 
 /**
@@ -409,6 +409,7 @@ function dependencyAssetIds(asset: Asset | undefined, styleAnchors: string[] = [
       asset?.animation?.motionFrom,
       asset?.mirror,
       asset?.derive?.from,
+      asset?.equipment?.item,
       ...[asset?.layer?.of ?? []].flat(),
       typeof asset?.layer?.anchor === "string" ? asset.layer.anchor : asset?.layer?.anchor?.layer,
       asset?.styleCharacter,
@@ -830,6 +831,16 @@ export async function resolveSpecs(
       if (asset.layer && generator !== "character") {
         throw new Error(`assets.${assetId}: layer needs a character style; "${styleId}" generates ${generator}`)
       }
+      if ((asset.equipment || asset.state?.paperdoll) && generator !== "character") {
+        throw new Error(
+          `assets.${assetId}: ${asset.equipment ? "equipment" : "a paperdoll base"} needs a character style; "${styleId}" generates ${generator}`,
+        )
+      }
+      if (asset.state?.paperdoll && (asset.promptByStyle[styleId] ?? asset.prompt ?? "").trim()) {
+        throw new Error(
+          `assets.${assetId}: a paperdoll base takes no prompt; PixelLab draws the parent bare by itself. Remove the prompt`,
+        )
+      }
       if (asset.connect && generator !== "terrain") {
         throw new Error(`assets.${assetId}: connect needs a terrain style; "${styleId}" generates ${generator}`)
       }
@@ -839,7 +850,7 @@ export async function resolveSpecs(
             `"${styleId}" generates ${generator}`,
         )
       }
-      const characterKind = asset.animation ? "animation" : asset.state ? "state" : asset.portrait ? "portrait" : "base"
+      const characterKind = asset.animation ? "animation" : asset.state ? "state" : asset.portrait ? "portrait" : asset.equipment ? "equipment" : "base"
 
       // A per-style override replaces the subject wording, not the style
       // wrapping; prefix and suffix still apply. A state's edit and an
@@ -995,9 +1006,9 @@ export async function resolveSpecs(
         ...(generator === "character" && !asset.revision
           ? { character: await resolveCharacterShape(asset, style, characterKind, { root, load: loadStyleImage }) }
           : {}),
-        // A portrait needs a character style (refused above), so an
+        // A portrait or equipment needs a character style (refused above), so an
         // objectPro asset is only ever a base, state, or animation.
-        ...(generator === "objectPro" && !asset.revision && characterKind !== "portrait"
+        ...(generator === "objectPro" && !asset.revision && characterKind !== "portrait" && characterKind !== "equipment"
           ? { objectPro: await resolveObjectProShape(assetId, asset, style, characterKind, { root, load: loadStyleImage }) }
           : {}),
         ...(vfx ? { vfx } : {}),
@@ -1247,7 +1258,9 @@ export async function resolveSpecs(
           styleAnchor: { assetId: anchorId, spec: anchorSpec, file, sha256: existsSync(file) ? await sha256File(file) : null },
         }
       }
-      const characterParent = asset.state?.of ?? asset.animation?.of ?? asset.portrait?.of
+      // An item is drawn on its base or state, so it hashes that character's
+      // south file like a state does; an item put on a loop resolves below.
+      const characterParent = asset.state?.of ?? asset.animation?.of ?? asset.portrait?.of ?? (asset.equipment?.slot ? asset.equipment.of : undefined)
       if (resolved.character && characterParent) {
         // The parent is resolved first so its output path is final; its
         // south-facing generated file is what the child's identity hashes.
@@ -1357,6 +1370,60 @@ export async function resolveSpecs(
         resolved.height = sourceSpec.height
         resolved.size = sourceSpec.size
         resolved.prompt = ""
+      }
+      if (asset.equipment && resolved.character) {
+        const where = `assets.${assetId}.equipment`
+        if (asset.equipment.of === assetId) throw new Error(`${where}: an asset cannot be its own character`)
+        if (asset.equipment.slot) {
+          const parent = resolved.character.parentSpec!
+          const parentKind = parent.character?.kind
+          if (parentKind !== "base" && parentKind !== "state") {
+            throw new Error(`${where}.of: ${asset.equipment.of} is not a character base or state; an item is made on one`)
+          }
+          resolved.character = {
+            ...resolved.character,
+            equipment: { slot: asset.equipment.slot, ...(resolved.prompt.trim() ? {} : { taken: true as const }) },
+          }
+          resolved.width = parent.width
+          resolved.height = parent.height
+          resolved.size = parent.size
+        } else {
+          // Put on a loop: the loop is the parent, and the item must belong to
+          // the character that loop animates.
+          const loop = await finalize(asset.equipment.of)
+          if (loop.character?.kind !== "animation" || loop.mirror) {
+            throw new Error(`${where}.of: ${asset.equipment.of} is not a character loop drawn by PixelLab`)
+          }
+          const itemId = asset.equipment.item!
+          if (itemId === assetId) throw new Error(`${where}.item: an asset cannot put itself on a loop`)
+          const item = await finalize(itemId)
+          if (item.character?.kind !== "equipment" || item.character.equipment?.item) {
+            throw new Error(`${where}.item: ${itemId} is not an equipment item (an asset with equipment.slot)`)
+          }
+          if (item.character.parentAssetId !== loop.character.parentAssetId) {
+            throw new Error(
+              `${where}: ${itemId} is an item of ${item.character.parentAssetId}, but ${asset.equipment.of} animates ` +
+                `${loop.character.parentAssetId}; put an item on a loop of its own character`,
+            )
+          }
+          if (resolved.prompt.trim()) {
+            throw new Error(`${where}: an item put on a loop takes no prompt; it is drawn from the item itself`)
+          }
+          resolved.character = {
+            kind: "equipment",
+            mode: loop.character.mode,
+            directions: loop.character.directions,
+            template: loop.character.template,
+            parentAssetId: asset.equipment.of,
+            parentSpec: loop,
+            animation: loop.character.animation,
+            equipment: { slot: item.character.equipment!.slot, item: { assetId: itemId, spec: item } },
+          }
+          resolved.width = loop.width
+          resolved.height = loop.height
+          resolved.size = loop.size
+          resolved.prompt = ""
+        }
       }
       if (asset.layer) {
         // A layer dresses whole frame sets, several assets' worth on one
@@ -2080,6 +2147,7 @@ async function resolveCharacterShape(
     shape.state = {
       paletteFromReference: asset.state.paletteFromReference,
       ...(asset.state.canvas ? { canvas: asset.state.canvas } : {}),
+      ...(asset.state.paperdoll ? { paperdoll: true as const } : {}),
     }
   }
   if (asset.portrait) {

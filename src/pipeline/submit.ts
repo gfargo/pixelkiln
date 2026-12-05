@@ -14,7 +14,7 @@ import { currentEntryOutputPath } from "../outputs.ts"
 import { resolveStyleImages, type LoadedManifest } from "../manifest.ts"
 import { lockKey, type Lock, type LockEntry, type ResolvedSpec, type ResolvedStyleImage } from "../types.ts"
 import type { PlanItem } from "./plan.ts"
-import { recordedAnimationGroup, requireRevisionReady } from "./revision.ts"
+import { recordedAnimationGroup, recordedEquipmentLink, requireRevisionReady } from "./revision.ts"
 import { layerSourceOutputs } from "./layer-preview.ts"
 import { historyAfterReplacing, historyLimit } from "./history.ts"
 import { heldItemAsset, isHeldItem } from "./attach.ts"
@@ -335,6 +335,15 @@ export async function submit(
       log(`  ${key}: ${motionLeader.assetId} has no animation group recorded; drawing this direction on its own`)
     }
 
+    // An item put on a loop is sent by ids PixelLab gave the loop and the
+    // item; requireRevisionReady proved both downloaded and current.
+    const equipmentLink = spec.character?.kind === "equipment" && spec.character.equipment?.item
+      ? recordedEquipmentLink(
+          lock.entries[lockKey(spec.character.parentSpec!.styleId, spec.character.parentSpec!.assetId)],
+          lock.entries[lockKey(spec.character.equipment.item.spec.styleId, spec.character.equipment.item.assetId)],
+        )
+      : undefined
+
     // Record intent before spending, so an interrupted run stays diagnosable.
     upsert(lock, key, {
       styleId: spec.styleId,
@@ -454,6 +463,7 @@ export async function submit(
         ...(parentOutputs ? { parentOutputs } : {}),
         ...(spec.terrainConnect ? { terrainLinks } : {}),
         ...(motionGroup ? { motionGroup } : {}),
+        ...(equipmentLink ? { equipment: equipmentLink } : {}),
         ...(replacedMetadata ? { replacedMetadata } : {}),
         ...(lastGenerationMetadata ? { lastGenerationMetadata } : {}),
         ...(previousMetadata ? { previousMetadata } : {}),

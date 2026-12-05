@@ -588,9 +588,76 @@ export const CharacterStateSchema = z
       })
       .strict()
       .optional(),
+    /**
+     * PixelLab only: make a paperdoll base for equipment, the parent with its
+     * clothes, hair and shoes taken off (a new character on PixelLab), and
+     * take the parent's outfit apart into items it wears. The asset takes no
+     * prompt. See `CharacterEquipmentSchema`.
+     */
+    paperdoll: z.literal(true).optional(),
   })
   .strict()
+  .superRefine((state, context) => {
+    if (state.paperdoll && (state.canvas || state.paletteFromReference)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "a paperdoll base keeps its parent's canvas and colours; remove canvas and paletteFromReference",
+        path: [state.canvas ? "canvas" : "paletteFromReference"],
+      })
+    }
+  })
 export type CharacterState = z.infer<typeof CharacterStateSchema>
+
+/**
+ * PixelLab's equipment slots. A person: head, hair, top, bottoms, shoes,
+ * shoulders, back, arms, hands, waist. Four legs: tack, saddle, barding,
+ * legwear.
+ */
+export const EQUIPMENT_SLOTS = [
+  "head", "hair", "top", "bottoms", "shoes", "shoulders", "back", "arms", "hands", "waist",
+  "tack", "saddle", "barding", "legwear",
+] as const
+export const EquipmentSlotSchema = z.enum(EQUIPMENT_SLOTS)
+export type EquipmentSlot = z.infer<typeof EquipmentSlotSchema>
+
+/**
+ * PixelLab's equipment draw order, bottom to top, from its own export
+ * (`outfit.json`'s `slot_order_reference`, December 2026). Stacking item
+ * layers in this order over the bare base rebuilds the dressed character.
+ */
+export const EQUIPMENT_DRAW_ORDER = [
+  "bottoms", "shoes", "knees", "top", "dress", "waist", "back", "hands", "arms", "shoulders", "hair", "head", "held",
+  "legwear", "barding", "saddle", "tack",
+] as const
+
+/**
+ * `character` styles, PixelLab only: a swappable item, its own transparent
+ * layer on every direction (and, put on a loop, every frame), aligned with
+ * the character's own sprites.
+ *
+ * - `of` a base or state, with `slot`: the item. With a prompt, PixelLab
+ *   draws it (paid). With no prompt, it is the item a paperdoll base's
+ *   take-apart left in that slot (free).
+ * - `of` a loop, with `item`: that loop's frames of an item made above,
+ *   drawn onto its motion (paid; a rigid item such as a helmet can be free).
+ */
+export const CharacterEquipmentSchema = z
+  .object({
+    of: z.string().min(1),
+    slot: EquipmentSlotSchema.optional(),
+    item: z.string().min(1).optional(),
+  })
+  .strict()
+  .superRefine((equipment, context) => {
+    if (Boolean(equipment.slot) === Boolean(equipment.item)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "equipment takes slot (an item of a base or state) or item (that item on a loop), not both or neither",
+        path: [equipment.slot ? "item" : "slot"],
+      })
+    }
+  })
+export type CharacterEquipment = z.infer<typeof CharacterEquipmentSchema>
 
 /** One of a terrain set's two terrains. */
 export const TerrainSideSchema = z.enum(["lower", "upper"])
@@ -1167,7 +1234,7 @@ export interface ResolvedStyleAnchor {
 
 /** How a resolved spec describes its place in a character family. */
 export interface ResolvedCharacter {
-  kind: "base" | "state" | "animation" | "portrait" | "outfit" | "layer"
+  kind: "base" | "state" | "animation" | "portrait" | "outfit" | "layer" | "equipment"
   /** Creation engine for a base; states inherit the parent's. */
   mode: CharacterMode
   /** Rotations a base or state has. */
@@ -1204,6 +1271,18 @@ export interface ResolvedCharacter {
   state?: {
     paletteFromReference: boolean
     canvas?: { width: number; height: number }
+    /** A paperdoll base for equipment; absent on every other state, so their hashes do not move. */
+    paperdoll?: true
+  }
+  /**
+   * For an equipment item: its slot, and whether it is drawn from the prompt
+   * or taken from a paperdoll base's outfit. For an item put on a loop: the
+   * item's asset and spec (the loop is the parent).
+   */
+  equipment?: {
+    slot: EquipmentSlot
+    taken?: true
+    item?: { assetId: string; spec: ResolvedSpec }
   }
   portrait?: {
     size: CharacterPortraitSize
@@ -2427,6 +2506,8 @@ export const AssetSchema = z
     outfit: CharacterOutfitSchema.optional(),
     /** `character` styles: this asset's prompt, drawn as a clothing layer over existing frames. See CharacterLayerSchema. */
     layer: CharacterLayerSchema.optional(),
+    /** `character` styles, PixelLab: a swappable equipment item, or one put on a loop. See CharacterEquipmentSchema. */
+    equipment: CharacterEquipmentSchema.optional(),
     /** `map` styles only: draw this object in the style of a scene image. See `MapSceneSchema`. */
     scene: MapSceneSchema.optional(),
     /** `vfx` styles only: the effect to render. See `AssetVfxSchema`. */
@@ -2549,7 +2630,7 @@ export const AssetSchema = z
         path: ["revision"],
       })
     }
-    const shapes = [asset.revision && "revision", asset.state && "state", asset.animation && "animation", asset.mirror && "mirror", asset.derive && "derive", asset.external && "external", asset.batch && "batch", asset.portrait && "portrait", asset.outfit && "outfit", asset.layer && "layer", asset.scene && "scene", asset.vfx && "vfx", asset.connect && "connect"].filter(Boolean)
+    const shapes = [asset.revision && "revision", asset.state && "state", asset.animation && "animation", asset.mirror && "mirror", asset.derive && "derive", asset.external && "external", asset.batch && "batch", asset.portrait && "portrait", asset.outfit && "outfit", asset.layer && "layer", asset.equipment && "equipment", asset.scene && "scene", asset.vfx && "vfx", asset.connect && "connect"].filter(Boolean)
     if (shapes.length > 1) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
@@ -2584,7 +2665,7 @@ export const AssetSchema = z
     }
     // A template loop is described by its template; v3 and pro loops still
     // need the motion in words, which the provider checks.
-    if (asset.prompt === undefined && !asset.mirror && !asset.derive && !asset.external && !asset.portrait && !asset.outfit && !asset.layer?.attach && !asset.animation?.template && !asset.vfx) {
+    if (asset.prompt === undefined && !asset.mirror && !asset.derive && !asset.external && !asset.portrait && !asset.outfit && !asset.layer?.attach && !asset.animation?.template && !asset.vfx && !asset.equipment && !asset.state?.paperdoll) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         message: "Required",
@@ -2598,14 +2679,14 @@ export const AssetSchema = z
         path: [asset.reference ? "reference" : "concept"],
       })
     }
-    if (asset.reference && (asset.state || asset.animation || asset.mirror || asset.portrait || asset.outfit)) {
+    if (asset.reference && (asset.state || asset.animation || asset.mirror || asset.portrait || asset.outfit || asset.equipment)) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         message: "a reference sprite belongs on a base; a state, animation, mirror, portrait, or outfit takes its look from its parent",
         path: ["reference"],
       })
     }
-    if (asset.concept && (asset.state || asset.animation || asset.mirror || asset.portrait || asset.outfit)) {
+    if (asset.concept && (asset.state || asset.animation || asset.mirror || asset.portrait || asset.outfit || asset.equipment)) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         message: "a concept image belongs on a base; a state, animation, mirror, portrait, or outfit takes its look from its parent",

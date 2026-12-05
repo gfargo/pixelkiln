@@ -208,7 +208,7 @@ export interface GallerySkeleton {
 export interface GalleryCharacter {
   /** Which family this belongs to: a skeleton-based `character`, or a skeleton-free `objectPro`. */
   generator: "character" | "objectPro"
-  kind: "base" | "state" | "animation" | "portrait" | "outfit" | "layer"
+  kind: "base" | "state" | "animation" | "portrait" | "outfit" | "layer" | "equipment"
   /** Lock key of the base or state this is drawn from; null for a base. */
   parentKey: string | null
   mode: string
@@ -466,6 +466,8 @@ function describeCharacter(spec: ResolvedSpec | undefined, entry: LockEntry | un
         ? "outfit"
         : recordedCharacter?.kind === "layer"
           ? "layer"
+          : recordedCharacter?.kind === "equipment"
+            ? "equipment"
           : recordedCharacter?.kind === "animation" || entry.outputs.some((o) => o.role?.startsWith("frame-"))
             ? "animation"
             : "base"

@@ -65,6 +65,7 @@ function dependencies(spec: ResolvedSpec): ResolvedSpec[] {
     spec.revision?.sourceSpec,
     spec.character?.parentSpec,
     spec.character?.layer?.anchor?.spec,
+    spec.character?.equipment?.item?.spec,
     spec.character?.motionLeader?.spec,
     spec.character?.styleAnchor?.spec,
     spec.objectPro?.parentSpec,
