@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { CodeBody } from "@/app/ui/code-window";
 import { CharacterBuilder } from "@/app/ui/character-builder";
+import { EquipmentBuilder } from "@/app/ui/equipment-builder";
 import { SpriteCarousel } from "@/app/ui/sprite-carousel";
 import { SpriteLoop } from "@/app/ui/sprite-loop";
 import { TrackedLink } from "@/app/ui/tracked-link";
@@ -117,6 +118,37 @@ export function PaperdollSection() {
                 pixels, the way <code>offset</code> does in a manifest.
               </p>
               <CharacterBuilder />
+            </div>
+            <div className="builder-block" id="pixellab-equipment">
+              <h3>Or let PixelLab take the outfit apart.</h3>
+              <p>
+                PixelLab can split a character itself. Generate the character
+                dressed, ask for a bare paperdoll base of it, and PixelLab
+                takes the outfit off in pieces: one item per slot, each a
+                transparent layer for every rotation. An item it took off
+                costs nothing; a new one drawn from a description costs 6.
+                Put an item on a loop and PixelLab redraws it onto the motion.
+                In a manifest each step is one asset: a <code>state</code> with{" "}
+                <code>paperdoll</code>, an <code>equipment</code> item in a
+                slot, and that item on a loop.
+              </p>
+              <figure className="cast-strip equipment-strip">
+                <Image src="/sprites/paperdoll/equipment/strip.png" alt="A sellsword in a blue gambeson and green cloak; the same figure bare in grey underwear; then the bare figure again with trousers, boots, the gambeson, a belt, the cloak, bracers, pauldrons and a ponytail put back one at a time until it matches the first" width={1080} height={136} unoptimized />
+                <figcaption>Left to right: the character as generated, its bare paperdoll base, then the eight items PixelLab took off it put back one at a time: trousers, boots, gambeson, belt, cloak, bracers, pauldrons and the ponytail.</figcaption>
+              </figure>
+              <ul className="check-list cast-list equipment-list">
+                <li><span className="tick" aria-hidden="true" /> The bare base and its take-apart into eight items: 31 generations, 10 for the base and 21 for the take-apart.</li>
+                <li><span className="tick" aria-hidden="true" /> A barbute helm drawn from one sentence, for 6. PixelLab marks it as covering the hair, so the ponytail goes when it goes on. It grew the canvas from 64 to 100px, so it was made before the walks.</li>
+                <li><span className="tick" aria-hidden="true" /> Each walk dressed one item at a time, every price quoted free first: 6 for a cloth item in one direction, nothing for the helm, which moves with the frames.</li>
+                <li><span className="tick" aria-hidden="true" /> Everything here, with the walks toward the viewer and to the east dressed: 133 generations. The west walk is the east one mirrored, for nothing.</li>
+                <li><span className="tick" aria-hidden="true" /> Where it falls short: the take-apart kept only the top of the trousers, so the knees show mid-stride. An item that comes back short can be drawn again from a description.</li>
+              </ul>
+              <EquipmentBuilder />
+              <div className="review-links">
+                <TrackedLink className="text-link" id="paperdoll_equipment_docs" section="paperdoll" href="/docs/characters#equipment">
+                  Read how equipment works
+                </TrackedLink>
+              </div>
             </div>
             <div className="builder-block" id="in-3d">
               <h3>The same layers, in 3D.</h3>
