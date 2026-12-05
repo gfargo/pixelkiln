@@ -1,3 +1,4 @@
+import { EQUIPMENT_SLOTS } from "./equipment-slots.ts"
 import { z } from "zod"
 import type { SkeletonSet } from "./skeleton.ts"
 
@@ -608,15 +609,7 @@ export const CharacterStateSchema = z
   })
 export type CharacterState = z.infer<typeof CharacterStateSchema>
 
-/**
- * PixelLab's equipment slots. A person: head, hair, top, bottoms, shoes,
- * shoulders, back, arms, hands, waist. Four legs: tack, saddle, barding,
- * legwear.
- */
-export const EQUIPMENT_SLOTS = [
-  "head", "hair", "top", "bottoms", "shoes", "shoulders", "back", "arms", "hands", "waist",
-  "tack", "saddle", "barding", "legwear",
-] as const
+export { EQUIPMENT_SLOTS }
 export const EquipmentSlotSchema = z.enum(EQUIPMENT_SLOTS)
 export type EquipmentSlot = z.infer<typeof EquipmentSlotSchema>
 

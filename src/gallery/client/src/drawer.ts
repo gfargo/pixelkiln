@@ -1,6 +1,6 @@
 import { renderTray, toggleCompare } from "./compare.ts"
 import { $, S, STATE_TONE, backdropControl, displayScale, el, fmtBytes, fmtCost, fmtWhen, formRegion, isFrameSet, projectOf, savePrefs, ui } from "./core.ts"
-import { editForm, newAnimationForm, newStateForm } from "./family-forms.ts"
+import { editForm, newAnimationForm, newEquipmentForm, newLoopEquipmentForm, newStateForm } from "./family-forms.ts"
 import { familyMembers, familyRoot, openFamily, refreshFamily } from "./family.ts"
 import { renderSelectionBar } from "./selection.ts"
 import { newRevisionForm } from "./forms.ts"
@@ -251,6 +251,8 @@ const CHARACTER_KIND = {
   animation: 'animation',
   portrait: 'portrait (a bust of its parent)',
   outfit: 'outfit (its parent loop, re-clothed)',
+  layer: 'layer (clothing drawn over its parent loop)',
+  equipment: 'equipment (a swappable item, as transparent layers)',
 };
 
 export function renderDrawer() {
@@ -396,6 +398,14 @@ export function renderDrawer() {
     row(dl, 'kind', CHARACTER_KIND[c.kind] || c.kind);
     if (c.parentKey) row(dl, 'parent', keyLink(item, c.parentKey));
     row(dl, 'engine', c.mode);
+    if (c.paperdoll) row(dl, 'paperdoll', 'bare base; its outfit is taken apart into equipment items');
+    if (c.equipment) {
+      row(dl, 'slot', c.equipment.slot);
+      if (c.equipment.item) {
+        const worn = S.snap.items.find((i) => i.assetId === c.equipment!.item && i.styleId === item.styleId && i.project === item.project);
+        row(dl, 'item', worn ? keyLink(item, worn.key) : c.equipment.item);
+      }
+    }
     if (c.kind === 'animation') row(dl, 'direction', c.direction || '—');
     else row(dl, 'directions', String(c.directions));
     if (c.characterId) row(dl, 'character id', c.characterId, { mono: true, copy: c.characterId });
@@ -413,7 +423,8 @@ export function renderDrawer() {
       const list = el('div');
       for (const f of family) {
         const line = el('div');
-        line.append(document.createTextNode((f.character!.kind === 'state' ? 'state ' : 'loop ') + (f.character!.direction ? f.character!.direction + ' ' : '')), keyLink(item, f.key));
+        const what = f.character!.kind === 'state' ? 'state ' : f.character!.kind === 'equipment' ? (f.character!.equipment && f.character!.equipment.item ? 'worn ' : 'item ') : f.character!.kind === 'animation' ? 'loop ' : f.character!.kind + ' ';
+        line.append(document.createTextNode(what + (f.character!.direction ? f.character!.direction + ' ' : '')), keyLink(item, f.key));
         list.append(line);
       }
       row(dl, family.length === 1 ? 'depends on this' : family.length + ' depend on this', list);
@@ -429,9 +440,28 @@ export function renderDrawer() {
       addAnim.type = 'button';
       addAnim.onclick = () => { ui.editing = ui.editing === animKey ? null : animKey; ui.notice = null; renderDrawer(); };
       const buttons = el('div', 'actions'); buttons.append(addState, addAnim);
+      // Equipment is PixelLab's, for `character` styles only.
+      const equipKey = 'equip:' + item.id;
+      if (c.generator === 'character') {
+        const addEquip = el('button', ui.editing === equipKey ? null : 'add', ui.editing === equipKey ? 'Cancel' : '+ Equipment item');
+        addEquip.type = 'button';
+        addEquip.onclick = () => { ui.editing = ui.editing === equipKey ? null : equipKey; ui.notice = null; renderDrawer(); };
+        buttons.append(addEquip);
+      }
       s.append(buttons);
       if (ui.editing === stateKey) s.append(newStateForm(item));
       if (ui.editing === animKey) s.append(newAnimationForm(item));
+      if (ui.editing === equipKey) s.append(newEquipmentForm(item));
+    }
+    // A loop (not a mirror) of a `character` can wear an item of the same character.
+    if (canEdit && c.generator === 'character' && c.kind === 'animation' && !item.mirrorOfKey) {
+      const wearKey = 'wear:' + item.id;
+      const wear = el('button', ui.editing === wearKey ? null : 'add', ui.editing === wearKey ? 'Cancel' : '+ Put an item on this loop');
+      wear.type = 'button';
+      wear.onclick = () => { ui.editing = ui.editing === wearKey ? null : wearKey; ui.notice = null; renderDrawer(); };
+      const buttons = el('div', 'actions'); buttons.append(wear);
+      s.append(buttons);
+      if (ui.editing === wearKey) s.append(newLoopEquipmentForm(item));
     }
     pane.append(s);
   }

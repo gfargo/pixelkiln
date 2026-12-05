@@ -17,7 +17,10 @@ export const familyLabel = (item) => {
   if (item.mirrorOfKey) return 'mirror of ' + item.mirrorOfKey.split('/').slice(1).join('/') + (c && c.direction ? ', ' + c.direction : '');
   if (!c || c.kind === 'base') return null;
   const parent = c.parentKey ? c.parentKey.split('/').slice(1).join('/') : null;
-  if (c.kind === 'state') return parent ? 'state of ' + parent : 'state';
+  if (c.kind === 'state') return (c.paperdoll ? 'paperdoll' : 'state') + (parent ? ' of ' + parent : '');
+  if (c.kind === 'equipment' && c.equipment) {
+    return c.equipment.slot + ' item ' + (c.equipment.item ? 'on ' : 'of ') + (parent ?? '') + (c.equipment.item && c.direction ? ', ' + c.direction : '');
+  }
   return (parent ? 'loop of ' + parent : 'loop') + (c.direction ? ', ' + c.direction : '');
 };
 /** The style's palette rule as the manifest has it now, or null. */

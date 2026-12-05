@@ -217,6 +217,10 @@ export interface GalleryCharacter {
   direction: string | null
   /** Provider-side character/object id (an animation's is its parent's). */
   characterId: string | null
+  /** `character` states: a bare PixelLab paperdoll base, whose outfit is taken apart into items. */
+  paperdoll?: true
+  /** Equipment: its slot, and for an item put on a loop the asset id of that item. */
+  equipment?: { slot: string; item: string | null }
 }
 
 export interface GalleryStyle {
@@ -445,6 +449,8 @@ function describeCharacter(spec: ResolvedSpec | undefined, entry: LockEntry | un
       directions: character.directions,
       direction: character.animation?.direction ?? null,
       characterId: recordedCharacter?.characterId ?? entry?.objectId?.split("#")[0] ?? null,
+      ...(character.state?.paperdoll ? { paperdoll: true as const } : {}),
+      ...(character.equipment ? { equipment: { slot: character.equipment.slot, item: character.equipment.item?.assetId ?? null } } : {}),
     }
   }
   if (spec?.objectPro) {

@@ -845,7 +845,12 @@ for single images: `despeckle` and `key-skin`.
   manifest-only write "+ New revision" does — nothing is spent until the
   new entry is generated, and `plan` reports it `blocked` until its parent
   is downloaded, same as one added by hand. `objectPro` families get the
-  same two buttons; see [`objectPro`](./GENERATORS.md#objectpro).
+  same two buttons; see [`objectPro`](./GENERATORS.md#objectpro). A
+  `character` base or state also offers "+ Equipment item" (a slot, and a
+  description or, on a paperdoll base, none to take the worn item), "+ New
+  state" has a **bare paperdoll base** box, and a loop's drawer offers
+  "+ Put an item on this loop", listing the items of the character it
+  animates. See [Equipment](#equipment).
 - **The family view.** Any family member's drawer has a **Family view**
   button under **Character**. It opens one sheet for the whole family:
   - A turntable shows the base, or any of its states, one rotation at a
