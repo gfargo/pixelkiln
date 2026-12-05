@@ -2241,24 +2241,19 @@ export class PixelLabProvider implements Provider {
     if (character.status !== "completed" || !character.rotation_urls) return { status: "processing" }
     const sources = rotationSources(character)
     if (!sources.length) return { status: "failed", error: "character completed with no rotation images" }
-    const recorded = context?.metadata?.character as { backgroundJobId?: string; paperdoll?: boolean; parentCharacterId?: string } | undefined
+    const recorded = context?.metadata?.character as { backgroundJobId?: string; paperdoll?: boolean } | undefined
     const backgroundJobId = recorded?.backgroundJobId
     const paperdoll = recorded?.paperdoll === true || context?.spec?.character?.state?.paperdoll === true
     let outfit: Array<{ itemId: string; slot: string; description: string | null }> | undefined
-    let takeApartQuoted: number | null | undefined
     if (paperdoll) {
       const { pending, equipment } = await this.paperdollPending(character.id)
       if (pending) return { status: "processing" }
       outfit = (equipment?.items ?? []).map((item) => ({ itemId: item.item_id, slot: item.slot, description: item.description ?? null }))
-      takeApartQuoted = await this.quoteTakeApart(character.id, recorded?.parentCharacterId)
     }
-    let billed = await this.billedForJob(backgroundJobId)
-    // The take-apart PixelLab started by itself bills apart from the state,
-    // and neither reply carries its bill; its quote, read once it has
-    // finished, stands in for it.
-    if (takeApartQuoted && (!billed || billed.unit === "generations")) {
-      billed = { amount: (billed?.amount ?? 0) + takeApartQuoted, unit: "generations" }
-    }
+    // The take-apart PixelLab starts by itself bills apart from the state,
+    // and no reply carries its bill. Its quote, asked once it has finished,
+    // is no stand-in: 26 quoted against 10 billed (December 2026).
+    const billed = await this.billedForJob(backgroundJobId)
     return {
       status: "ready",
       objectId: character.id,
@@ -2277,25 +2272,10 @@ export class PixelLabProvider implements Provider {
           // and the job id is the only way to read the bill again later.
           ...(backgroundJobId ? { backgroundJobId } : {}),
           // What the take-apart left, slot by slot, for equipment assets to take.
-          ...(outfit ? { paperdoll: true, outfit, takeApartQuoted: takeApartQuoted ?? null } : {}),
+          ...(outfit ? { paperdoll: true, outfit } : {}),
         },
       },
       billed,
-    }
-  }
-
-  /**
-   * What PixelLab quotes, for free, to take the clothed character's outfit
-   * apart onto this paperdoll base: the part of a paperdoll's bill the
-   * state's own job does not carry. Null when it cannot be quoted.
-   */
-  private async quoteTakeApart(characterId: string, fromCharacterId: string | undefined): Promise<number | null> {
-    if (!fromCharacterId) return null
-    try {
-      const quote = await this.client.takeApartEquipment(characterId, { fromCharacterId, estimate: true })
-      return quote.generations > 0 ? quote.generations : null
-    } catch {
-      return null
     }
   }
 

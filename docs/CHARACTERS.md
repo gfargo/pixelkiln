@@ -701,20 +701,19 @@ PixelKiln refuses to send one quoted above its plan.
 
 | Step | Planned | Measured (December 2026, 64px v3 character) |
 |---|---:|---|
-| Paperdoll base | the state's Pro tier ×4 (40 at 64px) | the state billed 10, then the take-apart 18 for six items; through PixelKiln, 10 and 12 for six items, and 10 and 21 for eight |
+| Paperdoll base | the state's Pro tier ×4 (40 at 64px) | the state billed 10, then the take-apart 18 for six items; through PixelKiln, 10 and 12 for six items, 10 and 21 for eight, and 10 and 10 for five |
 | Item from the outfit | 0 | free |
 | Drawn item | four fifths of the Pro tier (8 at 64px) | 6 each time: a helmet three times, full trousers once |
 | Item on a loop | the same, for every 8 frames | 9 for a two-direction 8-frame walk at 100px; 6 for a tunic on one direction of an 8-frame walk at 96px; 6 for each cloth item on one direction of a 6-frame walk at 100px, sixteen times; hair 0 on the south walk and 6 on the east; a helmet was free every time, moved with the frames instead of drawn |
 
 PixelLab starts the take-apart by itself, so nothing quotes it before it
-runs, and the state's job does not carry its bill. Once it has finished,
-PixelKiln asks PixelLab for the take-apart's quote (free) and records the
-state's bill plus that quote, with the quote alone in the entry's metadata
-as `takeApartQuoted`. PixelLab will not quote it once a drawn head, hair, or
-back item has grown the canvas, so a paperdoll downloaded after one records
-only the state's bill. The quote taken after the fact is new and not yet
-compared with a bill on a fresh character; the balance is the check. The 40
-planned covers every take-apart measured.
+runs, and the state's job does not carry its bill: the lockfile records only
+the state's 10 for a paperdoll base, and the balance is the only record of
+the rest. Asking for the take-apart's quote once it has finished is no
+stand-in: on a fresh 64px character it quoted 26 for a take-apart that
+billed 10 (five items), and once a drawn head, hair, or back item has grown
+the canvas PixelLab refuses to quote it at all. The 40 planned covers every
+take-apart measured.
 
 The whole example above, run live through `pixelkiln gen` in December 2026,
 spent 37 generations against a plan of 73, and the next `plan` showed all

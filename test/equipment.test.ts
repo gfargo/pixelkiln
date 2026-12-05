@@ -206,29 +206,6 @@ describe("a paperdoll base", () => {
     const done = await provider.poll("char-bare", "character", context)
     expect(done).toMatchObject({ status: "ready", metadata: { character: { paperdoll: true, outfit: [{ itemId: "a:top:item", slot: "top", description: "green tunic" }] } } })
   })
-
-  it("bills the state and the take-apart's quote together", async () => {
-    const client = new PixelLabClient("key")
-    const provider = new PixelLabProvider(client)
-    vi.spyOn(client, "getCharacter").mockResolvedValue({
-      id: "char-bare", name: "hero (paperdoll)", status: "completed", size: { width: 64, height: 64 }, directions: 8,
-      rotation_urls: { south: "https://cdn.test/s.png", west: "https://cdn.test/w.png" }, animations: [],
-    } as never)
-    vi.spyOn(client, "getEquipment").mockResolvedValue({
-      character_id: "char-bare", animations: [], running: [],
-      items: [{ item_id: "a:top:item", slot: "top", worn: true, status: "ready" }],
-    } as never)
-    vi.spyOn(client, "getBackgroundJob").mockResolvedValue({ id: "job-state", status: "completed", usage: { type: "generations", generations: 10 } } as never)
-    const quote = vi.spyOn(client, "takeApartEquipment").mockResolvedValue({ generations: 21 } as never)
-    const context = { metadata: { character: { kind: "state", paperdoll: true, parentCharacterId: "char-hero", backgroundJobId: "job-state" } } }
-    const done = await provider.poll("char-bare", "character", context)
-    expect(quote).toHaveBeenCalledWith("char-bare", { fromCharacterId: "char-hero", estimate: true })
-    expect(done).toMatchObject({ status: "ready", billed: { amount: 31, unit: "generations" }, metadata: { character: { takeApartQuoted: 21 } } })
-
-    // A take-apart PixelLab will not quote leaves the state's own bill.
-    quote.mockRejectedValueOnce(new Error("rotations are two sizes"))
-    expect(await provider.poll("char-bare", "character", context)).toMatchObject({ billed: { amount: 10, unit: "generations" }, metadata: { character: { takeApartQuoted: null } } })
-  })
 })
 
 describe("the canvas a drawn item grows", () => {
