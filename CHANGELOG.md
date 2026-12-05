@@ -1,3 +1,19 @@
+# [0.152.0](https://github.com/gfargo/pixelkiln/compare/v0.151.0...v0.152.0) (2026-12-05)
+
+
+### Bug Fixes
+
+* **pixellab:** bill the whole paperdoll, order loops after canvas growth ([ab85140](https://github.com/gfargo/pixelkiln/commit/ab85140c76171aed66744eba284471d4c9295ca8))
+* **pixellab:** record only the paperdoll state's bill ([8fb7120](https://github.com/gfargo/pixelkiln/commit/8fb712000a479566bd49ae955c32b7ee40768877))
+
+
+### Features
+
+* **gallery:** create paperdoll bases and equipment from the editor ([7abc8b8](https://github.com/gfargo/pixelkiln/commit/7abc8b887d2795d936c01ef93259801c8c049653))
+* **pixellab:** wrap character equipment and paperdoll bases ([45bb1d0](https://github.com/gfargo/pixelkiln/commit/45bb1d0178cf82483cdaa844570cd88d6db61c43))
+* **site:** an equipment panel on the paperdoll page ([7083f68](https://github.com/gfargo/pixelkiln/commit/7083f6854a1c1a8c9da2a9f7f2d4a27a20f2c937))
+* **site:** draw full trousers for the equipment panel ([813d91e](https://github.com/gfargo/pixelkiln/commit/813d91e6a68fd87668ae390be4db4f378dbe4ee8))
+
 # [0.151.0](https://github.com/gfargo/pixelkiln/compare/v0.150.0...v0.151.0) (2026-12-03)
 
 
