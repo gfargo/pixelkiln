@@ -9,6 +9,7 @@ import {
   EQUIP_ITEMS,
   EQUIP_LOOKS,
   EQUIP_ROWS,
+  EQUIP_SLOTS,
   EQUIP_WALK_FPS,
   EQUIP_WALK_FRAMES,
   EQUIP_WALK_ROWS,
@@ -88,10 +89,17 @@ export function EquipmentBuilder() {
     setFrame(0);
   }, []);
 
+  // One item per slot, as PixelLab wears them: putting one on takes off the other in its slot.
   const toggle = useCallback((id: string) => {
     setWorn((current) => {
       const next = new Set(current);
-      if (next.has(id)) next.delete(id); else next.add(id);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        const slot = EQUIP_ITEMS.find((item) => item.id === id)!.slot;
+        for (const item of EQUIP_ITEMS) if (item.slot === slot) next.delete(item.id);
+        next.add(id);
+      }
       return next;
     });
   }, []);
@@ -149,19 +157,22 @@ export function EquipmentBuilder() {
             <button type="button" className="builder-action" onClick={() => setWorn(new Set())}>Bare</button>
           </div>
         </div>
-        {EQUIP_ITEMS.map((item) => (
-          <div key={item.id} className="builder-slot" role="group" aria-label={item.label}>
-            <span className="builder-slot-label">{item.slot}</span>
+        {EQUIP_SLOTS.map(({ slot, items }) => (
+          <div key={slot} className="builder-slot" role="group" aria-label={slot}>
+            <span className="builder-slot-label">{slot}</span>
             <div className="builder-options">
-              <button
-                type="button"
-                className="builder-option"
-                aria-pressed={worn.has(item.id)}
-                onClick={() => toggle(item.id)}
-              >
-                {item.label}
-                <small>{item.made === "taken" ? "taken, free" : "drawn, 6"}</small>
-              </button>
+              {items.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="builder-option"
+                  aria-pressed={worn.has(item.id)}
+                  onClick={() => toggle(item.id)}
+                >
+                  {item.label}
+                  <small>{item.made === "taken" ? "taken, free" : "drawn, 6"}</small>
+                </button>
+              ))}
             </div>
           </div>
         ))}

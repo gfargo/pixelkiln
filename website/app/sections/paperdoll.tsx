@@ -140,8 +140,8 @@ export function PaperdollSection() {
                 <li><span className="tick" aria-hidden="true" /> The bare base and its take-apart into eight items: 31 generations, 10 for the base and 21 for the take-apart.</li>
                 <li><span className="tick" aria-hidden="true" /> A barbute helm drawn from one sentence, for 6. PixelLab marks it as covering the hair, so the ponytail goes when it goes on. It grew the canvas from 64 to 100px, so it was made before the walks.</li>
                 <li><span className="tick" aria-hidden="true" /> Each walk dressed one item at a time, every price quoted free first: 6 for a cloth item in one direction, nothing for the helm, which moves with the frames.</li>
-                <li><span className="tick" aria-hidden="true" /> Everything here, with the walks toward the viewer and to the east dressed: 133 generations. The west walk is the east one mirrored, for nothing.</li>
-                <li><span className="tick" aria-hidden="true" /> Where it falls short: the take-apart kept only the top of the trousers, so the knees show mid-stride. An item that comes back short can be drawn again from a description.</li>
+                <li><span className="tick" aria-hidden="true" /> Where it fell short: the take-apart kept only the top of the trousers, so the knees showed mid-stride. A full pair drawn from one sentence went into the same slot for 6, and onto both walks for 12. Pick <em>As taken apart</em> below and walk it to see the difference.</li>
+                <li><span className="tick" aria-hidden="true" /> Everything here, with the walks toward the viewer and to the east dressed: 151 generations. The west walk is the east one mirrored, for nothing.</li>
               </ul>
               <EquipmentBuilder />
               <div className="review-links">

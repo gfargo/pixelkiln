@@ -22,7 +22,7 @@ const DIRECTIONS = ["south", "south-east", "east", "north-east", "north", "north
 const WALKS = ["south", "east", "west"] as const;
 const WALK_FRAMES = 6;
 /** Bottom to top, PixelLab's own order (`outfit.json`'s `slot_order_reference`). */
-const ITEMS = ["trousers", "boots", "gambeson", "belt", "cloak", "bracers", "pauldrons", "hair", "helm"];
+const ITEMS = ["trousers", "breeches", "boots", "gambeson", "belt", "cloak", "bracers", "pauldrons", "hair", "helm"];
 
 const art = process.argv[2];
 if (!art) throw new Error("usage: equipment-atlases.ts <art dir>");
@@ -77,7 +77,8 @@ for (const item of ITEMS) write(item, atlas(item, (d) => `${item}.walk.${d}`));
 // The strip: the character as generated, the bare body, then one more taken
 // item on each step until the outfit is whole again, all facing south-east.
 const facing = "south-east";
-const steps = ITEMS.filter((item) => item !== "helm");
+// Only what the take-apart left: the drawn trousers and helm are not in it.
+const steps = ITEMS.filter((item) => item !== "helm" && item !== "breeches");
 const strip = blank(2 + steps.length, 1);
 draw(strip, load(`wayfarer-${facing}.png`), 0, 0);
 draw(strip, load(`wayfarer.bare-${facing}.png`), 1, 0);

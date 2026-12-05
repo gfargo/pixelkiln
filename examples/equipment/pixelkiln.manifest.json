@@ -220,6 +220,28 @@
     },
     "helm.walk.west": {
       "mirror": "helm.walk.east"
+    },
+    "breeches": {
+      "prompt": "charcoal grey wool trousers, full length, tucked into the boots",
+      "equipment": {
+        "of": "wayfarer.bare",
+        "slot": "bottoms"
+      }
+    },
+    "breeches.walk.south": {
+      "equipment": {
+        "of": "walk.south",
+        "item": "breeches"
+      }
+    },
+    "breeches.walk.east": {
+      "equipment": {
+        "of": "walk.east",
+        "item": "breeches"
+      }
+    },
+    "breeches.walk.west": {
+      "mirror": "breeches.walk.east"
     }
   }
 }
