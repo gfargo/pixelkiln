@@ -599,7 +599,8 @@ pixelkiln model normal-map knight [--source views|texture|sprites] [--image <mat
   index, a material name (its base colour texture), or `<material>:normal`
   (its normal map), e.g. `--image Helm:normal`. Three files land beside
   the edited copy, or in `--out`: `<name>.image-<n>.png`, the texture as PNG
-  (a JPEG texture is decoded; progressive JPEG is refused with the reason),
+  (a JPEG texture is decoded; progressive JPEG, and a texture whose RGBA
+  pixels would pass 256 MiB, are refused with the reason),
   taken from the edited copy when there is one; `<name>.image-<n>.guide.png`,
   a transparent layer the same size with every unwrap piece outlined in its
   region's colour and numbered; and `<name>.image-<n>.guide.txt`, which names
