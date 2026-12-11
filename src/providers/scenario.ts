@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { MAX_DOWNLOAD_BYTES } from "../client.ts"
 import { sha256 } from "../hash.ts"
-import { fetchWithRetry, type RetryInit, type RetryingFetch, type RetryOptions } from "../http.ts"
+import { fetchWithRetry, readCapped, type RetryInit, type RetryingFetch, type RetryOptions } from "../http.ts"
 import { ProviderError } from "../errors.ts"
 import { MediaType } from "../media.ts"
 import { assertNoDotSegments } from "../url-path.ts"
@@ -238,15 +238,7 @@ class ScenarioClient {
     }
     const response = await this.request(parsed)
     if (!response.ok) throw new ProviderError("scenario", `Scenario download failed (${response.status})`, { status: response.status })
-    const declared = Number(response.headers.get("content-length"))
-    if (Number.isFinite(declared) && declared > MAX_DOWNLOAD_BYTES) {
-      throw new Error(`Scenario download exceeds the ${MAX_DOWNLOAD_BYTES}-byte safety limit`)
-    }
-    const bytes = Buffer.from(await response.arrayBuffer())
-    if (bytes.length > MAX_DOWNLOAD_BYTES) {
-      throw new Error(`Scenario download exceeds the ${MAX_DOWNLOAD_BYTES}-byte safety limit`)
-    }
-    return bytes
+    return readCapped(response, MAX_DOWNLOAD_BYTES, "Scenario download")
   }
 
   /** A connectivity check should answer fast, so it does not retry. */

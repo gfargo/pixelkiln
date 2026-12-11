@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { sha256 } from "../hash.ts"
-import { fetchWithRetry, type RetryInit, type RetryingFetch, type RetryOptions } from "../http.ts"
+import { fetchWithRetry, readCapped, type RetryInit, type RetryingFetch, type RetryOptions } from "../http.ts"
+import { MAX_DOWNLOAD_BYTES } from "../client.ts"
 import { ProviderError } from "../errors.ts"
 import { MediaType } from "../media.ts"
 import { assertNoDotSegments } from "../url-path.ts"
@@ -191,7 +192,7 @@ class ComfyUIClient {
     if (source.startsWith("comfyui://")) target = this.viewUrl(parseSource(source))
     const response = await this.request(target)
     if (!response.ok) throw new ProviderError("comfyui", `ComfyUI download failed (${response.status})`, { status: response.status })
-    return Buffer.from(await response.arrayBuffer())
+    return readCapped(response, MAX_DOWNLOAD_BYTES, "ComfyUI download")
   }
 
   private endpoint(route: string): URL {

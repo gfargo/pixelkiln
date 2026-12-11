@@ -1,4 +1,5 @@
-import { fetchWithRetry, type RetryInit, type RetryingFetch, type RetryOptions } from "../http.ts"
+import { fetchWithRetry, readCapped, type RetryInit, type RetryingFetch, type RetryOptions } from "../http.ts"
+import { MAX_DOWNLOAD_BYTES } from "../client.ts"
 import { ProviderError } from "../errors.ts"
 import { paletteSwatch } from "../png.ts"
 import type {
@@ -96,7 +97,7 @@ class RetroDiffusionClient {
   async download(url: string): Promise<Buffer> {
     const response = await this.request(url)
     if (!response.ok) throw new ProviderError("retrodiffusion", `Retro Diffusion download failed (${response.status})`, { status: response.status })
-    return Buffer.from(await response.arrayBuffer())
+    return readCapped(response, MAX_DOWNLOAD_BYTES, "Retro Diffusion download")
   }
 
   private async call(path: string, init: RetryInit = {}): Promise<unknown> {

@@ -281,7 +281,12 @@ too and draws the guide and the model itself, with a small WebGL2 viewer in
 `pixelkiln model` exports a texture with the guide drawn as a PNG
 (`src/pipeline/model-guide.ts`: numbers and a text key, since there is no text
 renderer outside the browser), decoding a JPEG texture with `src/jpeg.ts`, a
-dependency-free baseline decoder.
+dependency-free baseline decoder. Like the PNG decoder it refuses an image
+whose RGBA output would pass 256 MiB before allocating it, and it fails on scan
+data that ends before the image does rather than decoding zeros. PixelLab's
+equipment export ZIP goes through `src/zip.ts`, which inflates each entry only
+up to its declared size, caps one archive at 256 MiB unpacked, and checks every
+entry's CRC-32.
 
 Bridge protocol 5 adds named guide layers: locked, above the reference, never
 flattened into a save, refreshed by name in a reopened project. The gallery
@@ -342,7 +347,11 @@ an undefined method.
 
 All four adapters share one retry policy (`src/http.ts`): transport
 failures, 408, 429, and the transient 5xx codes are retried up to four more
-times with `Retry-After` honoured, and every attempt has its own timeout.
+times with `Retry-After` honoured up to 60 seconds (a longer one returns the
+response instead of waiting), and every attempt has its own timeout. The
+caller's abort signal also cuts a wait between attempts short. Every download
+streams through `readCapped`, which stops at the 64 MiB download limit rather
+than buffering a larger body first.
 Connectivity checks opt out so `doctor` reports an unreachable server at
 once. A 4xx is never retried.
 

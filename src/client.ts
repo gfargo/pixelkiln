@@ -1,7 +1,7 @@
 import type { CharacterDirection, CharacterProportions, ResolvedStyleImage, UiElement, UiPiece } from "./types.ts"
 import { z } from "zod"
 import { ProviderError } from "./errors.ts"
-import { fetchWithRetry, type RetryInit, type RetryingFetch } from "./http.ts"
+import { fetchWithRetry, readCapped, type RetryInit, type RetryingFetch } from "./http.ts"
 import { RigKeypointSchema, SkeletonKeypointSchema, SkeletonRigSchema, type PoseJoint, type RigJoint, type SkeletonKeypoint } from "./skeleton.ts"
 import { assertNoDotSegments } from "./url-path.ts"
 
@@ -3139,9 +3139,7 @@ export class PixelLabClient {
       const hint = res.status === 423 ? "; the asset or one of its animations is still generating, try again shortly" : ""
       throw new PixelLabError(`GET ${pathname} → ${res.status}${hint}`, res.status, text)
     }
-    const bytes = Buffer.from(await res.arrayBuffer())
-    if (bytes.length > MAX_DOWNLOAD_BYTES) throw new Error(`export ${pathname} exceeds the ${MAX_DOWNLOAD_BYTES}-byte safety limit`)
-    return bytes
+    return readCapped(res, MAX_DOWNLOAD_BYTES, `export ${pathname}`)
   }
 
   /**
@@ -3450,9 +3448,7 @@ export class PixelLabClient {
     const path = `/characters/${encodeURIComponent(characterId)}/equipment/export`
     const res = await this.http(`${BASE}${path}`, { headers: { Authorization: auth } })
     if (!res.ok) throw new PixelLabError(`GET ${path} → ${res.status}`, res.status, await res.text())
-    const buf = Buffer.from(await res.arrayBuffer())
-    if (buf.length > MAX_DOWNLOAD_BYTES) throw new Error(`GET ${path} exceeds the ${MAX_DOWNLOAD_BYTES}-byte safety limit`)
-    return buf
+    return readCapped(res, MAX_DOWNLOAD_BYTES, `GET ${path}`)
   }
 
   /** Irreversible: the character, its states are separate records, and its animations. Checks `success` like `deleteObject`. */
@@ -3472,15 +3468,7 @@ export class PixelLabClient {
   async download(url: string): Promise<Buffer> {
     const res = await this.http(url)
     if (!res.ok) throw new PixelLabError(`download ${url} → ${res.status}`, res.status, "")
-    const declared = Number(res.headers.get("content-length"))
-    if (Number.isFinite(declared) && declared > MAX_DOWNLOAD_BYTES) {
-      throw new Error(`download ${url} exceeds the ${MAX_DOWNLOAD_BYTES}-byte safety limit`)
-    }
-    const buf = Buffer.from(await res.arrayBuffer())
-    if (buf.length > MAX_DOWNLOAD_BYTES) {
-      throw new Error(`download ${url} exceeds the ${MAX_DOWNLOAD_BYTES}-byte safety limit`)
-    }
-    return buf
+    return readCapped(res, MAX_DOWNLOAD_BYTES, `download ${url}`)
   }
 }
 

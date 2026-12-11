@@ -16,6 +16,13 @@ export interface DecodedJpeg {
   pixels: Buffer
 }
 
+/**
+ * The same ceiling the PNG decoder applies: the RGBA output may not exceed
+ * 256 MiB, which is checked against the frame header before any buffer is
+ * allocated. The header's 16-bit dimensions alone would allow 16 GiB.
+ */
+const MAX_DECODED_BYTES = 256 * 1024 * 1024
+
 const ZIGZAG = [
   0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
   35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
@@ -142,7 +149,9 @@ export function decodeJpeg(bytes: Uint8Array): DecodedJpeg {
         width = u16(segment + 3)
         const count = bytes[segment + 5]!
         if (!width || !height) fail("zero-sized image")
+        if (width * height * 4 > MAX_DECODED_BYTES) fail(`${width}x${height} exceeds the 256 MiB decoded-image limit`)
         if (count !== 1 && count !== 3) fail(`${count} colour components; only grey and YCbCr are supported`)
+        if (segment + 6 + count * 3 > end) fail("frame header is truncated")
         components = []
         for (let i = 0; i < count; i++) {
           const at = segment + 6 + i * 3
@@ -150,6 +159,9 @@ export function decodeJpeg(bytes: Uint8Array): DecodedJpeg {
             id: bytes[at]!, h: bytes[at + 1]! >> 4, v: bytes[at + 1]! & 15, quant: bytes[at + 2]!,
             dc: 0, ac: 0, samples: new Uint8ClampedArray(0), blocksWide: 0, blocksHigh: 0, previousDc: 0,
           })
+        }
+        for (const c of components) {
+          if (c.h < 1 || c.h > 4 || c.v < 1 || c.v > 4) fail(`component ${c.id} has sampling factors ${c.h}x${c.v}; each must be 1 to 4`)
         }
         hMax = Math.max(...components.map((c) => c.h))
         vMax = Math.max(...components.map((c) => c.v))
@@ -252,19 +264,19 @@ function decodeScan(
   let offset = start
   let bitBuffer = 0
   let bitCount = 0
-  let hitMarker = false
   const readBit = (): number => {
     if (bitCount === 0) {
-      if (hitMarker || offset >= bytes.length) { bitBuffer = 0; bitCount = 8; } else {
-        let byte = bytes[offset++]!
-        if (byte === 0xff) {
-          const next = bytes[offset]
-          if (next === 0x00) offset++
-          else { hitMarker = true; offset--; byte = 0 }
-        }
-        bitBuffer = byte
-        bitCount = 8
+      // A valid scan never needs a bit past its data: the encoder pads its last byte with ones.
+      // Reading on would decode zeros for every remaining block, however many the header claims.
+      if (offset >= bytes.length) fail("scan data ends before the image does")
+      const byte = bytes[offset++]!
+      if (byte === 0xff) {
+        // 0xFF 0x00 is a stuffed data byte; 0xFF before anything else is the next marker.
+        if (bytes[offset] === 0x00) offset++
+        else fail("scan data ends before the image does")
       }
+      bitBuffer = byte
+      bitCount = 8
     }
     bitCount--
     return (bitBuffer >> bitCount) & 1
@@ -327,7 +339,6 @@ function decodeScan(
     if (restartInterval && unit > 0 && unit % restartInterval === 0) {
       // Skip to the restart marker and reset the predictors.
       bitCount = 0
-      hitMarker = false
       while (offset + 1 < bytes.length && !(bytes[offset] === 0xff && bytes[offset + 1]! >= 0xd0 && bytes[offset + 1]! <= 0xd7)) offset++
       offset += 2
       for (const c of scan) c.previousDc = 0

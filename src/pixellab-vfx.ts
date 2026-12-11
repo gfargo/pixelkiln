@@ -27,7 +27,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import path from "node:path"
 import { MAX_DOWNLOAD_BYTES, type PixelLabClient } from "./client.ts"
 import { sha256 } from "./hash.ts"
-import { fetchWithRetry } from "./http.ts"
+import { fetchWithRetry, readCapped } from "./http.ts"
 import { imageMetadata } from "./media.ts"
 import { decodePng, encodeRgbaPng } from "./png.ts"
 import type { PixelLabMcpClient } from "./pixellab-mcp.ts"
@@ -217,9 +217,7 @@ async function defaultDownload(url: string): Promise<Buffer> {
   const http = fetchWithRetry()
   const res = await http(url)
   if (!res.ok) throw new Error(`download ${url} → ${res.status}`)
-  const buf = Buffer.from(await res.arrayBuffer())
-  if (buf.length > MAX_DOWNLOAD_BYTES) throw new Error(`download ${url} exceeds the ${MAX_DOWNLOAD_BYTES}-byte safety limit`)
-  return buf
+  return readCapped(res, MAX_DOWNLOAD_BYTES, `download ${url}`)
 }
 
 /** Which local path a served file lands on, by its suffix. */
