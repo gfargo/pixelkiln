@@ -18,13 +18,18 @@ import { bundleGalleryClient } from "./src/gallery/client-bundle.ts"
  * No source maps: the bundles are unminified and keep a `// src/<file>.ts`
  * marker above each module, so stack traces stay readable without them, and
  * the maps were half of the published package.
+ *
+ * The declarations are written once, by the CommonJS build, as
+ * `index.d.cts`. `require` needs them in a CommonJS-format file (TypeScript
+ * under node16 refuses a `.d.cts` that re-exports an ESM `.d.ts`), while an
+ * ESM `.d.ts` may re-export a CommonJS one, so `index.d.ts` is a one-line
+ * re-export instead of a second 1.8 MB copy.
  */
 export default defineConfig([
   {
     entry: { index: "src/index.ts", cli: "src/cli.ts" },
     format: ["esm"],
     splitting: true,
-    dts: { entry: { index: "src/index.ts" } },
     clean: true,
     sourcemap: false,
     shims: true,
@@ -32,6 +37,7 @@ export default defineConfig([
       mkdirSync("dist/client", { recursive: true })
       copyFileSync("src/gallery/client/gallery.css", "dist/client/gallery.css")
       writeFileSync("dist/client/gallery.js", bundleGalleryClient())
+      writeFileSync("dist/index.d.ts", 'export * from "./index.cjs"\n')
     },
   },
   {

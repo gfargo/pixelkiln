@@ -109,6 +109,46 @@ try {
     "const m = require('pixelkiln'); if (typeof m.buildPlan !== 'function' || typeof m.verifyArtifactBundle !== 'function' || typeof m.verifyRecipe !== 'function' || typeof m.checkQualityBaseline !== 'function' || typeof m.shouldPersistSourceUrl !== 'function') process.exit(1); const html = m.renderGallery({ project: { name: 'smoke' }, items: [], totals: { entries: 0 } }); if (!html.includes('function renderJobs') || !html.includes('--checker:')) process.exit(2)",
   ], consumer)
 
+  // The full declarations ship once, as index.d.cts; index.d.ts re-exports
+  // them. Check that both conditions still resolve to real types (not `any`)
+  // under each module resolution a consumer is likely to use.
+  const typeCheck = [
+    "type IsAny<T> = 0 extends 1 & T ? true : false",
+    "export const notAny: [IsAny<typeof buildPlan>, IsAny<Manifest>] = [false, false]",
+  ]
+  writeFileSync(path.join(consumer, "import.mts"), [`import { buildPlan, type Manifest } from "pixelkiln"`, ...typeCheck].join("\n"))
+  writeFileSync(path.join(consumer, "require.cts"), [
+    `import pixelkiln = require("pixelkiln")`,
+    "const buildPlan = pixelkiln.buildPlan",
+    "type Manifest = pixelkiln.Manifest",
+    ...typeCheck,
+  ].join("\n"))
+  writeFileSync(path.join(consumer, "bundler.ts"), [`import { buildPlan, type Manifest } from "pixelkiln"`, ...typeCheck].join("\n"))
+  const tsc = path.join(root, "node_modules", "typescript", "bin", "tsc")
+  for (const [mode, files] of [
+    ["node16", ["import.mts", "require.cts"]],
+    ["nodenext", ["import.mts", "require.cts"]],
+    ["bundler", ["bundler.ts"]],
+  ]) {
+    writeFileSync(path.join(consumer, "tsconfig.json"), JSON.stringify({
+      compilerOptions: {
+        module: mode === "bundler" ? "esnext" : mode,
+        moduleResolution: mode,
+        strict: true,
+        noEmit: true,
+        skipLibCheck: false,
+        typeRoots: [path.join(root, "node_modules", "@types")],
+        types: ["node"],
+      },
+      files,
+    }))
+    try {
+      run(process.execPath, [tsc, "-p", "tsconfig.json"], consumer)
+    } catch (error) {
+      throw new Error(`published types do not check under moduleResolution ${mode}:\n${error.stdout ?? error}`)
+    }
+  }
+
   const cli = path.join(
     consumer,
     "node_modules",
@@ -125,7 +165,7 @@ try {
     throw new Error("installed CLI did not expose the bundled ComfyUI recipe")
   }
 
-  console.log(`package smoke passed: ESM, CommonJS, CLI (${version})`)
+  console.log(`package smoke passed: ESM, CommonJS, types, CLI (${version})`)
 } finally {
   rmSync(scratch, { recursive: true, force: true })
 }
