@@ -1,3 +1,15 @@
+## [0.152.5](https://github.com/gfargo/pixelkiln/compare/v0.152.4...v0.152.5) (2026-12-11)
+
+
+### Bug Fixes
+
+* **artifacts:** accept parallax companion manifests on re-export ([bbaedca](https://github.com/gfargo/pixelkiln/commit/bbaedcac1b0c1eaddedb51df6d78325c133844d4))
+* **cli:** refuse repeated single-value flags and loose numbers ([8ae190a](https://github.com/gfargo/pixelkiln/commit/8ae190a1488037fca952515b2a25552d63cb624f))
+* **gallery:** keep manifest edits inside the project ([ccee444](https://github.com/gfargo/pixelkiln/commit/ccee4448cf58ab590b344f9093033a6a59b7c3b9))
+* **gallery:** stop concurrent manifest edits from losing a write ([8b03773](https://github.com/gfargo/pixelkiln/commit/8b0377350951ed1fdf5930583f108837eda4c921))
+* **providers:** keep ids inside one URL path segment ([832a83a](https://github.com/gfargo/pixelkiln/commit/832a83aef4262af2e75af80a58ae6b252795d698))
+* **submit:** fail one unsendable item instead of aborting the batch ([50713a1](https://github.com/gfargo/pixelkiln/commit/50713a1ccea11991ae071e94f21ef11295950a6a))
+
 ## [0.152.4](https://github.com/gfargo/pixelkiln/compare/v0.152.3...v0.152.4) (2026-12-11)
 
 
