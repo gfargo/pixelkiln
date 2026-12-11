@@ -232,9 +232,72 @@ async function removeTransactionFiles(journal: string): Promise<void> {
   await rm(transactionMarker(journal), { force: true })
 }
 
+/**
+ * Read the bundle members a companion records, resolved against the companion
+ * directory, or nothing when the bytes are not a fingerprint-valid companion.
+ */
+function companionMembers(companion: string, bytes: Buffer | null): string[] {
+  if (!bytes) return []
+  try {
+    const manifest = parseArtifactManifest(companion, bytes.toString("utf8"))
+    if (manifest.fingerprint !== fingerprint(manifest)) return []
+    const root = path.dirname(companion)
+    return manifest.outputs.map((output) => path.resolve(root, output.path))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * The destinations an uncommitted rollback may touch: the caller's current
+ * members, the companion itself, and the members recorded by any
+ * fingerprint-valid companion of this bundle: the one in place, the previous
+ * one moved to its backup, or the interrupted write's staged companion when its
+ * bytes match the journal.
+ * A changed member set between the crash and the next write is therefore not a
+ * reason to refuse, while a journal naming a file no bundle generation ever
+ * claimed (or one written before the directory moved) still is.
+ */
+async function rollbackDestinations(
+  transaction: ArtifactTransaction,
+  currentMembers: Set<string>,
+  companion: string | undefined,
+): Promise<Set<string>> {
+  const allowed = new Set(currentMembers)
+  if (!companion) return allowed
+  allowed.add(companion)
+  const entry = transaction.entries.find(
+    (item) => path.resolve(item.destination) === companion,
+  )
+  // The companion in place is either the previous generation or the promoted
+  // interrupted one; its backup can only be the previous generation.
+  const candidates: Array<Buffer | null> = [await readOptional(companion)]
+  if (entry?.backup) candidates.push(await readOptional(entry.backup))
+  if (entry) {
+    // A companion that was staged but never promoted counts only when its bytes
+    // are exactly what the journal recorded for it.
+    const staged = await readOptional(entry.stage)
+    if (staged && digest(staged) === entry.sha256) candidates.push(staged)
+  }
+  for (const bytes of candidates) {
+    for (const member of companionMembers(companion, bytes)) allowed.add(member)
+  }
+  return allowed
+}
+
+function journalGuidance(journal: string): string {
+  return (
+    `Inspect ${journal} and the temporary files it names. If they belong to a ` +
+    `bundle that no longer exists at these paths, move ${journal} (and ` +
+    `${transactionMarker(journal)}, if present) aside and rerun; --force does not ` +
+    `bypass an unsafe journal.`
+  )
+}
+
 async function recoverArtifactTransaction(
   recoveryFile: string,
-  allowedDestinations: Set<string>,
+  currentMembers: Set<string>,
+  companion?: string,
 ): Promise<void> {
   const journal = path.resolve(recoveryFile)
   const bytes = await readOptional(journal)
@@ -260,13 +323,12 @@ async function recoverArtifactTransaction(
       typeof entry.stage !== "string" ||
       typeof entry.sha256 !== "string" ||
       (entry.backup !== undefined && typeof entry.backup !== "string") ||
-      !allowedDestinations.has(path.resolve(entry.destination)) ||
       !validTemporaryPath(entry.stage, entry.destination, "stage") ||
       (entry.backup !== undefined && !validTemporaryPath(entry.backup, entry.destination, "backup"))
     ) {
       throw new Error(
-        `Refusing unsafe artifact recovery from ${journal}; its destinations or temporary ` +
-          `paths do not match the current bundle.`,
+        `Refusing unsafe artifact recovery from ${journal}; its temporary paths do not ` +
+          `belong to the destinations it names. ${journalGuidance(journal)}`,
       )
     }
   }
@@ -274,14 +336,49 @@ async function recoverArtifactTransaction(
   const committed = (await readOptional(transactionMarker(journal))) !== null
   const errors: string[] = []
   if (committed) {
+    // Every destination already holds the committed generation. Cleanup only
+    // removes stage and backup files, which validTemporaryPath confines to
+    // PixelKiln-named siblings of their destinations, so the member set of the
+    // next write is irrelevant here.
     for (const entry of transaction.entries) {
       if (entry.backup) await remove(entry.backup, errors)
       await remove(entry.stage, errors)
     }
   } else {
+    // Rolling back renames backups onto destinations and removes files the
+    // interrupted write created, so every destination it would touch must be a
+    // member of some generation of this bundle. Decide before changing anything.
+    const plan: Array<{
+      entry: ArtifactTransaction["entries"][number]
+      backup: Buffer | null
+      destination: Buffer | null
+    }> = []
     for (const entry of [...transaction.entries].reverse()) {
-      const backup = entry.backup ? await readOptional(entry.backup) : null
-      const destination = await readOptional(entry.destination)
+      plan.push({
+        entry,
+        backup: entry.backup ? await readOptional(entry.backup) : null,
+        destination: await readOptional(entry.destination),
+      })
+    }
+    const touched = plan.filter(({ entry, backup, destination }) =>
+      backup !== null || (destination !== null && digest(destination) === entry.sha256),
+    )
+    if (touched.length) {
+      const allowed = await rollbackDestinations(transaction, currentMembers, companion)
+      const outside = touched
+        .map(({ entry }) => path.resolve(entry.destination))
+        .filter((destination) => !allowed.has(destination))
+      if (outside.length) {
+        throw new Error(
+          `Refusing unsafe artifact recovery from ${journal}; it would modify file(s) that ` +
+            `neither this bundle nor its previous companion claims:\n` +
+            outside.map((file) => `  ${file}`).join("\n") +
+            `\n${journalGuidance(journal)}`,
+        )
+      }
+    }
+
+    for (const { entry, backup, destination } of plan) {
       if (backup) {
         if (destination && digest(destination) !== entry.sha256) {
           errors.push(
@@ -370,11 +467,11 @@ export async function writeManagedArtifactBundle(
 ): Promise<ArtifactBundleResult> {
   const absoluteManifest = path.resolve(manifestPath)
   const recoveryFile = `${absoluteManifest}.transaction`
-  const allowedDestinations = new Set([
+  const currentMembers = new Set([
     absoluteManifest,
     ...outputs.map((output) => path.resolve(output.path)),
   ])
-  await recoverArtifactTransaction(recoveryFile, allowedDestinations)
+  await recoverArtifactTransaction(recoveryFile, currentMembers, absoluteManifest)
   const existingManifestBytes = await readOptional(absoluteManifest)
   let previous: ArtifactBundleManifest | null = null
 

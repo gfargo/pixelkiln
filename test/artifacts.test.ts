@@ -350,16 +350,115 @@ describe("transactional artifact bundles", () => {
       entries: [{
         destination: victim,
         stage: path.join(dir, ".do-not-touch.txt.pixelkiln-stage-fake-0"),
-        sha256: sha256("malicious"),
+        // Matching bytes: without the destination check, rollback would
+        // remove the victim as a file the interrupted write created.
+        sha256: sha256("safe"),
       }],
     }))
 
-    await expect(writeManagedArtifactBundle(
-      manifestPath,
-      [{ path: output, data: "generated" }],
-      { kind: "pack", sources: [], options: {} },
-    )).rejects.toThrow("Refusing unsafe artifact recovery")
+    for (const force of [false, true]) {
+      await expect(writeManagedArtifactBundle(
+        manifestPath,
+        [{ path: output, data: "generated" }],
+        { kind: "pack", sources: [], options: {} },
+        { force },
+      )).rejects.toThrow(
+        `Refusing unsafe artifact recovery from ${manifestPath}.transaction; it would modify file(s)`,
+      )
+    }
     expect(await readFile(victim, "utf8")).toBe("safe")
+    expect(existsSync(`${manifestPath}.transaction`)).toBe(true)
+  })
+
+  it("finishes a committed transaction when the next write has fewer members, with or without force", async () => {
+    for (const force of [false, true]) {
+      const root = path.join(dir, `force-${force}`)
+      await mkdir(root)
+      const manifestPath = path.join(root, "sheet.pixelkiln.json")
+      const a = path.join(root, "sheet-a.png")
+      const b = path.join(root, "sheet-b.png")
+      const provenance = { kind: "pack" as const, sources: [], options: {} }
+      await expect(writeManagedArtifactBundle(
+        manifestPath,
+        [{ path: a, data: "1" }, { path: b, data: "2" }],
+        provenance,
+        { afterCommit: () => { throw new Error("simulated crash after commit") } },
+      )).rejects.toThrow("final cleanup was interrupted")
+      expect(existsSync(`${manifestPath}.transaction`)).toBe(true)
+      expect(existsSync(`${manifestPath}.transaction.committed`)).toBe(true)
+
+      const result = await writeManagedArtifactBundle(
+        manifestPath,
+        [{ path: a, data: "3" }],
+        provenance,
+        { force },
+      )
+
+      expect(result.changed).toContain(a)
+      expect(await readFile(a, "utf8")).toBe("3")
+      // Dropping a member never deletes its file.
+      expect(await readFile(b, "utf8")).toBe("2")
+      expect((await verifyArtifactBundle(manifestPath)).current).toBe(true)
+      expect((await readdir(root)).some((name) => name.includes("pixelkiln-stage") || name.includes("pixelkiln-backup") || name.includes(".transaction"))).toBe(false)
+    }
+  })
+
+  it("rolls back an uncommitted crash when the next write drops a member of the previous bundle", async () => {
+    const first = path.join(dir, "first.png")
+    const second = path.join(dir, "second.json")
+    const manifestPath = path.join(dir, "bundle.pixelkiln.json")
+    await writeManagedArtifactBundle(
+      manifestPath,
+      [{ path: first, data: "old first" }, { path: second, data: "old second" }],
+      { kind: "pack", sources: [], options: { revision: 1 } },
+    )
+
+    await expect(execFileAsync(path.resolve("node_modules/.bin/tsx"), [
+      path.resolve("test/fixtures/crash-artifact-writer.ts"),
+      "during-promotion", manifestPath, first, second,
+    ])).rejects.toMatchObject({ code: 86 })
+    // second and the companion sit in their backups; only the previous
+    // companion (itself in a backup) claims second.
+    expect(existsSync(second)).toBe(false)
+    expect(existsSync(manifestPath)).toBe(false)
+
+    await writeManagedArtifactBundle(
+      manifestPath,
+      [{ path: first, data: "only first" }],
+      { kind: "pack", sources: [], options: { revision: 3 } },
+    )
+
+    expect(await readFile(first, "utf8")).toBe("only first")
+    expect(await readFile(second, "utf8")).toBe("old second")
+    expect((await verifyArtifactBundle(manifestPath)).current).toBe(true)
+    expect((await readdir(dir)).some((name) => name.includes("pixelkiln-stage") || name.includes("pixelkiln-backup") || name.endsWith(".transaction"))).toBe(false)
+  })
+
+  it("rolls back an uncommitted first write when the next write names different members", async () => {
+    const first = path.join(dir, "first.png")
+    const second = path.join(dir, "second.json")
+    const third = path.join(dir, "third.png")
+    const manifestPath = path.join(dir, "bundle.pixelkiln.json")
+
+    await expect(execFileAsync(path.resolve("node_modules/.bin/tsx"), [
+      path.resolve("test/fixtures/crash-artifact-writer.ts"),
+      "during-promotion", manifestPath, first, second,
+    ])).rejects.toMatchObject({ code: 86 })
+    // first was promoted by the interrupted write; its staged companion
+    // is the only record that the bundle ever claimed it.
+    expect(await readFile(first, "utf8")).toBe("new first")
+
+    await writeManagedArtifactBundle(
+      manifestPath,
+      [{ path: third, data: "third" }],
+      { kind: "pack", sources: [], options: { revision: 4 } },
+    )
+
+    expect(existsSync(first)).toBe(false)
+    expect(existsSync(second)).toBe(false)
+    expect(await readFile(third, "utf8")).toBe("third")
+    expect((await verifyArtifactBundle(manifestPath)).current).toBe(true)
+    expect((await readdir(dir)).some((name) => name.includes("pixelkiln-stage") || name.includes("pixelkiln-backup") || name.endsWith(".transaction"))).toBe(false)
   })
 
   it("writes a verifiable companion through the no-manifest CLI", async () => {

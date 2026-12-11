@@ -278,8 +278,24 @@ On the next invocation:
 - journal without marker: restore the prior complete bundle and remove stages;
 - journal with marker: retain the fully committed new bundle and finish cleanup;
 - live owning process: refuse concurrent recovery;
-- destination or temp path outside the current bundle: refuse unsafe recovery
-  and retain the journal for inspection.
+- temp path that is not a PixelKiln-named sibling of its destination: refuse
+  unsafe recovery and retain the journal for inspection;
+- rollback that would touch a destination no generation of the bundle claims:
+  refuse unsafe recovery and retain the journal for inspection.
+
+Recovery does not require the next write to name the same members. Finishing a
+committed transaction only removes stage and backup files, so a `pack`,
+`refine`, or `parallax` run with fewer frames after a crash proceeds normally.
+A rollback restores or removes a destination only when the current write, the
+previous companion (in place or in its backup), or the interrupted write's own
+companion lists it. A member dropped from the bundle is left on disk, never
+deleted.
+
+An unsafe-recovery error names `<companion>.transaction`. `--force` does not
+bypass it. Inspect the journal and the stage/backup files it lists; if they
+belong to a bundle that no longer lives at those paths (a moved directory, for
+example), move the journal and any `<companion>.transaction.committed` aside and
+rerun.
 
 The journal is short-lived and should not normally appear in Git status. A
 hard-exit integration test covers both sides of the commit boundary.

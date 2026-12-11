@@ -217,8 +217,10 @@ Refine, pack, mount, and export use a separate managed bundle writer:
 9. Remove backups, stages, journal, and marker.
 
 Before the marker, recovery restores the old complete set. After the marker,
-recovery keeps the new complete set and finishes cleanup. Journal paths are
-validated against current destinations and reserved same-directory temp names.
+recovery keeps the new complete set and finishes cleanup, which removes only
+reserved same-directory temp names, so the next write may name different
+members. A rollback may only touch destinations that the current write or a
+fingerprint-valid companion of the bundle (previous or interrupted) claims.
 See [derived artifacts](./ARTIFACTS.md).
 
 ## Caches
