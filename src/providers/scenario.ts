@@ -7,6 +7,7 @@ import { sha256 } from "../hash.ts"
 import { fetchWithRetry, type RetryInit, type RetryingFetch, type RetryOptions } from "../http.ts"
 import { ProviderError } from "../errors.ts"
 import { MediaType } from "../media.ts"
+import { assertNoDotSegments } from "../url-path.ts"
 import type {
   CandidateSelection,
   CostEstimate,
@@ -265,6 +266,7 @@ class ScenarioClient {
       ].filter(Boolean)
       throw new Error(`${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not set`)
     }
+    assertNoDotSegments("Scenario", pathname)
     const url = new URL(`${this.baseUrl.replace(/\/$/, "")}${pathname}`)
     for (const [key, value] of Object.entries(query)) {
       if (value != null) url.searchParams.set(key, value)
