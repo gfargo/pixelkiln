@@ -36,8 +36,17 @@ export interface ArtifactSource {
   included: boolean
 }
 
+/** Every artifact kind a companion manifest may record. */
+export const ARTIFACT_KINDS = ["pack", "mount", "tileset", "refine", "parallax"] as const
+
+export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
+
+function isArtifactKind(value: unknown): value is ArtifactKind {
+  return typeof value === "string" && (ARTIFACT_KINDS as readonly string[]).includes(value)
+}
+
 export interface ArtifactProvenance {
-  kind: "pack" | "mount" | "tileset" | "refine" | "parallax"
+  kind: ArtifactKind
   sources: ArtifactSource[]
   /** Every non-source input that can change the derived bytes. */
   options: unknown
@@ -134,7 +143,7 @@ function parseArtifactManifest(absolute: string, data: string): ArtifactBundleMa
   if (
     raw.format !== "pixelkiln-artifact-bundle" ||
     raw.version !== 1 ||
-    (raw.kind !== "pack" && raw.kind !== "mount" && raw.kind !== "tileset" && raw.kind !== "refine") ||
+    !isArtifactKind(raw.kind) ||
     typeof raw.fingerprint !== "string" ||
     raw.options === undefined ||
     !Array.isArray(raw.sources) ||
