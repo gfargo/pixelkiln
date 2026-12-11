@@ -1,3 +1,15 @@
+# [0.153.0](https://github.com/gfargo/pixelkiln/compare/v0.152.6...v0.153.0) (2026-12-11)
+
+
+### Bug Fixes
+
+* **http:** keep the per-attempt timeout when the caller brings a signal ([5738ba5](https://github.com/gfargo/pixelkiln/commit/5738ba5af8c866e4d01c2b62eee9f8cd9c6f403b))
+
+
+### Features
+
+* **providers:** build providers from options and cancel calls with a signal ([05e4650](https://github.com/gfargo/pixelkiln/commit/05e46503240e5b4103b442cdb4138cd69a5624f4))
+
 ## [0.152.6](https://github.com/gfargo/pixelkiln/compare/v0.152.5...v0.152.6) (2026-12-11)
 
 
