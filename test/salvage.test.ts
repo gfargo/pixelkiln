@@ -280,6 +280,46 @@ describe("loadClaims", () => {
     await writeFile(p, JSON.stringify({ version: 1, entries: {} }))
     await expect(loadClaims([p])).rejects.toThrow(/malformed/)
   })
+
+  it("says why a claim file is malformed and keeps the parse error as its cause", async () => {
+    const p = path.join(dir, "broken.json")
+    await writeFile(p, "{ not json")
+    const error = await loadClaims([p]).catch((e: unknown) => e as Error)
+    expect(error.message).toMatch(/^Claim lockfile is malformed: .*broken\.json: .+/)
+    expect(error.cause).toBeInstanceOf(SyntaxError)
+    expect(error.message).toContain((error.cause as Error).message)
+  })
+
+  // `restore --generation` brings a retired generation back from its
+  // recorded object, so that object is still claimed, not an orphan.
+  it("claims every retired generation in an entry's history", async () => {
+    const outputs = [{ path: "a.png", sha256: "a".repeat(64) }]
+    const retired = (over: Record<string, unknown>) => ({
+      specHash: "h0", generator: "1dir", prompt: "p", width: 64, height: 64,
+      outputs, retiredAt: "2026-01-01T00:00:00Z", ...over,
+    })
+    const p = await lockWith("history.json", {
+      "s/one": entry({
+        objectId: "obj-new",
+        jobId: "job-new",
+        outputs,
+        history: [
+          retired({ objectId: "obj-old", jobId: "job-old" }),
+          retired({ objectId: "char-old#walk", jobId: "set-old#2", provider: "pixellab" }),
+          retired({ objectId: "rd-old", provider: "retrodiffusion" }),
+        ],
+      }),
+    })
+
+    expect(await loadClaims([p])).toEqual(new Set([
+      "obj-new", "job-new", "obj-old", "job-old",
+      "char-old#walk", "char-old", "set-old#2", "set-old", "rd-old",
+    ]))
+    // Each retired generation keeps the provider it was made on.
+    expect(await loadClaims([p], { provider: "retrodiffusion" })).toEqual(new Set(["rd-old"]))
+    expect(await loadClaims([p], { qualify: true })).toContain("retrodiffusion:rd-old")
+    expect(await loadClaims([p], { qualify: true })).toContain("pixellab:obj-old")
+  })
 })
 
 describe("salvage decision tags", () => {

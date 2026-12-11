@@ -271,9 +271,9 @@ Options
   --tag               Also push tags upstream after fetch
   --refresh           fetch: re-download and replace files whose object changed
                       upstream (e.g. edited in PixelLab's editor); no generation
-  --claims a.json,b   Other projects' lockfiles (salvage; required if account is shared)
+  --claims a.json,b   Other projects' lockfiles (salvage/purge; required if account is shared)
   --workspace <path>  Workspace catalog (default: pixelkiln.workspace.json). Also
-                       derives salvage's claim set instead of repeated --claims,
+                       derives salvage's and purge's claim set instead of repeated --claims,
                        and switches gallery to every registered project.
   --from <path>       Source for init/path-mode refine, or baseline for quality check
   --write-prompts     adopt: recover prompts into the manifest

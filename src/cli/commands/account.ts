@@ -15,6 +15,7 @@ import { adopt, formatUnmatchedRemote, tagAdopted, writePromptsBack } from "../.
 import { adoptCharacters } from "../../pipeline/adopt-characters.ts"
 import {
   loadClaims,
+  isClaimed,
   findOrphans,
   findOrphanCharacters,
   characterStyleIds,
@@ -195,23 +196,20 @@ export async function runAdopt(args: Args): Promise<void> {
   log(`\n  lockfile written: ${args.lock}`)
 }
 
-export async function runSalvage(args: Args): Promise<void> {
-  const { loaded, lock, accountProvider, accountManifest } = await openAccountProject(args)
-  const providerFor = providerCache("online")
-  const provider = providerFor(accountProvider)
-  // --json is a machine-readable contract: stdout must be the JSON array
-  // and nothing else, so `pixelkiln salvage --dry-run --json | jq` works.
-  // Every human-oriented line below goes through `diag` instead of `log` so
-  // it lands on stderr (visible in a terminal, invisible to a pipe) and
-  // only the final JSON.stringify call ever reaches console.log.
-  const jsonMode = args.dryRun && args.json
-  const diag = jsonMode ? (msg = "") => console.error(msg) : log
-
-  // Correctness depends on a complete claim set. Missing a lockfile makes
-  // another project's shipped art look unclaimed, so this is stated loudly.
-  // This project's own lockfile is optional; salvage is a reasonable first
-  // command in a fresh project, which has none yet. Paths given via --claims
-  // are required, because a typo there silently widens the orphan set.
+/**
+ * Every lockfile whose entries claim account work: the workspace catalog's,
+ * this project's own, and each --claims path.
+ *
+ * Correctness depends on a complete claim set. Missing a lockfile makes
+ * another project's shipped art look unclaimed, so this is stated loudly.
+ * This project's own lockfile is optional; salvage is a reasonable first
+ * command in a fresh project, which has none yet. Paths given via --claims
+ * are required, because a typo there silently widens the orphan set.
+ */
+async function claimLockPaths(
+  args: Args,
+  diag: (msg?: string) => void,
+): Promise<{ lockPaths: string[]; workspaceProjects: WorkspaceProject[]; workspaceDir: string }> {
   const ownLock = path.resolve(args.lock)
   let workspaceProjects: WorkspaceProject[] = []
   let workspaceDir = ""
@@ -232,6 +230,22 @@ export async function runSalvage(args: Args): Promise<void> {
   ]
   diag(`  claim set (${lockPaths.length} lockfile(s)):`)
   for (const p of lockPaths) diag(`    ${path.relative(process.cwd(), p)}`)
+  return { lockPaths, workspaceProjects, workspaceDir }
+}
+
+export async function runSalvage(args: Args): Promise<void> {
+  const { loaded, lock, accountProvider, accountManifest } = await openAccountProject(args)
+  const providerFor = providerCache("online")
+  const provider = providerFor(accountProvider)
+  // --json is a machine-readable contract: stdout must be the JSON array
+  // and nothing else, so `pixelkiln salvage --dry-run --json | jq` works.
+  // Every human-oriented line below goes through `diag` instead of `log` so
+  // it lands on stderr (visible in a terminal, invisible to a pipe) and
+  // only the final JSON.stringify call ever reaches console.log.
+  const jsonMode = args.dryRun && args.json
+  const diag = jsonMode ? (msg = "") => console.error(msg) : log
+
+  const { lockPaths, workspaceProjects, workspaceDir } = await claimLockPaths(args, diag)
   if (!args.claims.length && !args.workspace) {
     diag(
       `\n  Only this project's lockfile was consulted. If the account is shared,\n` +
@@ -439,10 +453,10 @@ export async function runPurge(args: Args): Promise<void> {
   const { accountProvider } = await openAccountProject(args)
   const providerFor = providerCache("online")
   const provider = providerFor(accountProvider)
-  const doomed: { id: string; prompt: string; kind: "object" | "character" }[] = []
+  const tagged: { id: string; prompt: string; kind: "object" | "character" }[] = []
   for await (const obj of requireList(provider)()) {
     if (obj.tags.includes("pixelkiln:discard")) {
-      doomed.push({ id: obj.id, prompt: obj.prompt, kind: "object" })
+      tagged.push({ id: obj.id, prompt: obj.prompt, kind: "object" })
     }
   }
   // Characters are separate records upstream; salvage tags every member of
@@ -451,12 +465,29 @@ export async function runPurge(args: Args): Promise<void> {
     for await (const character of provider.listCharacters()) {
       if (character.tags.includes("pixelkiln:discard")) {
         const label = character.stateName && character.stateName !== "Idle" ? ` (${character.stateName})` : ""
-        doomed.push({ id: character.id, prompt: `${character.prompt || character.name}${label}`, kind: "character" })
+        tagged.push({ id: character.id, prompt: `${character.prompt || character.name}${label}`, kind: "character" })
       }
     }
   }
-  if (!doomed.length) {
+  if (!tagged.length) {
     log(`  nothing tagged pixelkiln:discard; run \`pixelkiln salvage\` first`)
+    return
+  }
+  // A discard tag records one triage decision; a lockfile may have claimed
+  // the object since (an adopt, a restore, another project). Re-read the
+  // claim set now and never delete what any lockfile still depends on.
+  const { lockPaths } = await claimLockPaths(args, log)
+  const claimed = await loadClaims(lockPaths, { provider: provider.id })
+  const kept = tagged.filter((d) => isClaimed(claimed, provider.id, d.id))
+  const doomed = tagged.filter((d) => !isClaimed(claimed, provider.id, d.id))
+  if (kept.length) {
+    log(`\n  ${kept.length} tagged item(s) skipped: a lockfile claims them, so they are not deleted:`)
+    for (const d of kept.slice(0, 20)) log(`    ${d.id}  ${d.kind === "character" ? "[character] " : ""}${d.prompt.slice(0, 60)}`)
+    if (kept.length > 20) log(`    … and ${kept.length - 20} more`)
+    log(`  Remove the pixelkiln:discard tag from them upstream, or drop the claim first.`)
+  }
+  if (!doomed.length) {
+    log(`\n  nothing left to delete`)
     return
   }
   const characters = doomed.filter((d) => d.kind === "character").length

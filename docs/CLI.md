@@ -460,7 +460,9 @@ more than one provider.
 Delete provider objects and characters previously tagged `pixelkiln:discard`. It is separate
 from salvage, lists targets, asks for confirmation, and refuses non-interactive
 deletion without `--yes`. Use `--dry-run` first. Pass `--provider` when the
-manifest uses more than one provider.
+manifest uses more than one provider. Before deleting, it re-reads the claim
+set (this project's lock, `--claims`, `--workspace`) and skips, with a list,
+any tagged item a lockfile still claims.
 
 ### `prune`
 
@@ -2278,8 +2280,8 @@ Print the package version. `-v` is an alias.
 | `--no-editor` | gallery | With `--edit`, do not offer, install, or serve the in-browser editor. |
 | `--tag` | fetch/adopt | Also push tags after the command's primary work. |
 | `--refresh` | fetch | Re-download downloaded outputs and replace files whose object changed upstream; never generates, never overwrites a local edit without `--force`. |
-| `--claims <paths>` | salvage | Other project lockfiles; repeatable and comma-separated. |
-| `--workspace <path>` | workspace/salvage/gallery | Workspace catalog path; defaults to `pixelkiln.workspace.json` for `workspace`. On salvage, derives the claim set instead of repeated `--claims`; on gallery, shows every registered project. |
+| `--claims <paths>` | salvage/purge | Other project lockfiles; repeatable and comma-separated. |
+| `--workspace <path>` | workspace/salvage/purge/gallery | Workspace catalog path; defaults to `pixelkiln.workspace.json` for `workspace`. On salvage and purge, derives the claim set instead of repeated `--claims`; on gallery, shows every registered project. |
 | `--provider <id>` | balance/adopt/salvage/purge/workspace add | Select the account provider for a mixed manifest, or set the workspace catalog's default provider hint. |
 | `--account <label>` | workspace add | Free-form account label, e.g. distinguishing sandboxes. |
 | `--all` | salvage dry run | List every unclaimed object rather than the first 30. |

@@ -110,6 +110,11 @@ On shared accounts, supply every other project lockfile with repeatable
 where available to recognize another project's style patterns; incomplete
 claims could otherwise make shipped art look unowned.
 
+A lock entry claims its live object, review object, and job, and every retired
+generation in its `history` that `restore --generation` can bring back, each
+under the provider that made it. A loop's `<character>#<group>` or a tile's
+`<set>#<index>` also claims the part before the `#`.
+
 Multi-style manifests group matching objects into one review session per style.
 Unmatched objects are listed separately. `--style` deliberately overrides
 grouping when a human wants to force one destination.
@@ -176,8 +181,8 @@ pixelkiln workspace claims
 
 `workspace status` reports each project's effective providers, spend-by-unit,
 and plan state offline. `workspace claims` validates the catalog and emits the
-exact union of provider-qualified `objectId`/`reviewObjectId`/`jobId` claims
-across every registered lock. Qualifying the IDs prevents two providers that
+exact union of provider-qualified `objectId`/`reviewObjectId`/`jobId` claims,
+history included, across every registered lock. Qualifying the IDs prevents two providers that
 reuse the same remote identifier from colliding. This is the same union rule
 `--claims` uses, so the two paths cannot drift.
 
@@ -224,7 +229,14 @@ pixelkiln purge --yes
 Only objects and characters already tagged `pixelkiln:discard` are eligible.
 The command lists targets, asks interactively, and refuses non-interactive
 deletion without `--yes`. A shared account should be fully adopted/salvaged
-before purge. A deleted character takes its animations with it; each state is
+before purge.
+
+Purge reads the claim set again before it deletes anything, from the same
+places salvage does: this project's lockfile, each `--claims` lockfile, and a
+`--workspace` catalog's registered locks. A tagged item that any of them still
+claims (adopted since, restored, or kept in a retired generation's history) is
+skipped and listed, never deleted. A missing or malformed claim file stops the
+purge. A deleted character takes its animations with it; each state is
 its own record upstream, tagged and deleted on its own.
 
 ## Accept intentional spec prose changes

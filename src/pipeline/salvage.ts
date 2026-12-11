@@ -32,6 +32,11 @@ export function providerClaimId(provider: string, objectId: string): string {
   return `${encodeURIComponent(provider)}:${encodeURIComponent(objectId)}`
 }
 
+/** True when a claim set, qualified or not, holds this provider's id. */
+export function isClaimed(claimed: Set<string>, provider: string, id: string): boolean {
+  return claimed.has(id) || claimed.has(providerClaimId(provider, id))
+}
+
 export async function loadClaims(
   lockPaths: string[],
   opts: LoadClaimsOptions = {},
@@ -42,22 +47,28 @@ export async function loadClaims(
     let parsed: Lock
     try {
       parsed = parseLock(JSON.parse(await readFile(p, "utf8")))
-    } catch {
-      throw new Error(`Claim lockfile is malformed: ${p}`)
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause)
+      throw new Error(`Claim lockfile is malformed: ${p}: ${reason}`, { cause })
     }
     for (const entry of Object.values(parsed.entries)) {
-      if (opts.provider && entry.provider !== opts.provider) continue
-      const add = (id: string | null) => {
-        if (id) claimed.add(opts.qualify ? providerClaimId(entry.provider, id) : id)
-      }
-      add(entry.objectId)
-      add(entry.reviewObjectId)
-      add(entry.jobId)
-      // A character loop records `<character>#<group>`, a chosen tile
-      // variation `<set>#<index>`; the part before `#` is an account object
-      // in its own right, and the entry claims it too.
-      for (const id of [entry.objectId, entry.jobId]) {
-        if (id?.includes("#")) add(id.split("#")[0]!)
+      // The live generation, then every retired one `restore --generation`
+      // can bring back. Each history entry records its own provider.
+      const generations = [
+        { provider: entry.provider, ids: [entry.objectId, entry.reviewObjectId, entry.jobId] },
+        ...(entry.history ?? []).map((old) => ({ provider: old.provider, ids: [old.objectId, old.jobId] })),
+      ]
+      for (const { provider, ids } of generations) {
+        if (opts.provider && provider !== opts.provider) continue
+        for (const id of ids) {
+          if (!id) continue
+          const add = (value: string) => claimed.add(opts.qualify ? providerClaimId(provider, value) : value)
+          add(id)
+          // A character loop records `<character>#<group>`, a chosen tile
+          // variation `<set>#<index>`; the part before `#` is an account
+          // object in its own right, and the entry claims it too.
+          if (id.includes("#")) add(id.split("#")[0]!)
+        }
       }
     }
   }
@@ -95,8 +106,7 @@ export async function findOrphans(
 
   const orphans = all
     .filter((o) =>
-      !claimed.has(o.id) &&
-      !claimed.has(providerClaimId(provider.id, o.id)) &&
+      !isClaimed(claimed, provider.id, o.id) &&
       o.status === "completed" &&
       o.previewUrl,
     )
