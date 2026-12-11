@@ -5,6 +5,7 @@ import { sha256 } from "../hash.ts"
 import { fetchWithRetry, type RetryInit, type RetryingFetch, type RetryOptions } from "../http.ts"
 import { ProviderError } from "../errors.ts"
 import { MediaType } from "../media.ts"
+import { assertNoDotSegments } from "../url-path.ts"
 import type {
   CostEstimate,
   JobState,
@@ -194,6 +195,7 @@ class ComfyUIClient {
   }
 
   private endpoint(route: string): URL {
+    assertNoDotSegments("ComfyUI", route)
     return new URL(route.replace(/^\/+/, ""), `${this.baseUrl}/`)
   }
 

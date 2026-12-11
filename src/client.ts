@@ -3,6 +3,7 @@ import { z } from "zod"
 import { ProviderError } from "./errors.ts"
 import { fetchWithRetry, type RetryInit, type RetryingFetch } from "./http.ts"
 import { RigKeypointSchema, SkeletonKeypointSchema, SkeletonRigSchema, type PoseJoint, type RigJoint, type SkeletonKeypoint } from "./skeleton.ts"
+import { assertNoDotSegments } from "./url-path.ts"
 
 /**
  * PixelLab REST client.
@@ -1014,6 +1015,7 @@ export class PixelLabClient {
    * state and keep the full retry policy.
    */
   private async request<T>(path: string, init?: RetryInit): Promise<T> {
+    assertNoDotSegments("PixelLab", path)
     const auth = this.apiKey.startsWith("Bearer ") ? this.apiKey : `Bearer ${this.apiKey}`
     const res = await this.http(`${BASE}${path}`, {
       ...init,
@@ -1244,7 +1246,7 @@ export class PixelLabClient {
   async getTilesPro(tileId: string): Promise<TilesPro> {
     return validateResponse(
       TilesProSchema,
-      await this.request<unknown>(`/tiles-pro/${tileId}`),
+      await this.request<unknown>(`/tiles-pro/${encodeURIComponent(tileId)}`),
       "get tiles",
     )
   }
@@ -1392,7 +1394,7 @@ export class PixelLabClient {
   async getTileset(tilesetId: string): Promise<{ tileset: Tileset; usage: PixelLabUsage | null; metadata: TilesetMetadata }> {
     const res = await validateResponse(
       TilesetGetSchema,
-      await this.request<unknown>(`/tilesets/${tilesetId}`),
+      await this.request<unknown>(`/tilesets/${encodeURIComponent(tilesetId)}`),
       "get tileset",
     )
     return {
@@ -1447,7 +1449,7 @@ export class PixelLabClient {
   ): Promise<{ image: { base64: string; format: string }; usage: PixelLabUsage | null }> {
     const res = await validateResponse(
       IsometricTileGetSchema,
-      await this.request<unknown>(`/isometric-tiles/${tileId}`),
+      await this.request<unknown>(`/isometric-tiles/${encodeURIComponent(tileId)}`),
       "get isometric tile",
     )
     return { image: res.image, usage: res.usage ?? null }
@@ -1647,7 +1649,7 @@ export class PixelLabClient {
   async getObject(objectId: string): Promise<PixelLabObject> {
     return validateResponse(
       PixelLabObjectSchema,
-      await this.request<unknown>(`/objects/${objectId}`),
+      await this.request<unknown>(`/objects/${encodeURIComponent(objectId)}`),
       "get object",
     )
   }
@@ -1771,7 +1773,7 @@ export class PixelLabClient {
   async getMapObject(objectId: string): Promise<MapObject> {
     return validateResponse(
       MapObjectSchema,
-      await this.request<unknown>(`/map-objects/${objectId}`),
+      await this.request<unknown>(`/map-objects/${encodeURIComponent(objectId)}`),
       "get map object",
     )
   }
@@ -1805,7 +1807,7 @@ export class PixelLabClient {
     indices: number[],
     commonTag?: string,
   ): Promise<{ created_object_ids?: string[] }> {
-    const raw = await this.request<unknown>(`/objects/${objectId}/select-frames`, {
+    const raw = await this.request<unknown>(`/objects/${encodeURIComponent(objectId)}/select-frames`, {
       method: "POST",
       body: JSON.stringify(commonTag ? { indices, common_tag: commonTag } : { indices }),
     })
@@ -1819,16 +1821,16 @@ export class PixelLabClient {
    * body is checked, not only the status.
    */
   async deleteObject(objectId: string): Promise<unknown> {
-    return deleteSucceeded(await this.request<unknown>(`/objects/${objectId}`, { method: "DELETE" }), `DELETE /objects/${objectId}`)
+    return deleteSucceeded(await this.request<unknown>(`/objects/${encodeURIComponent(objectId)}`, { method: "DELETE" }), `DELETE /objects/${objectId}`)
   }
 
   dismissReview(objectId: string): Promise<unknown> {
-    return this.request(`/objects/${objectId}/dismiss-review`, { method: "POST" })
+    return this.request(`/objects/${encodeURIComponent(objectId)}/dismiss-review`, { method: "POST" })
   }
 
   /** Free and synchronous. Replaces the full tag set, so include tags you want to keep. */
   setTags(objectId: string, tags: string[]): Promise<unknown> {
-    return this.request(`/objects/${objectId}/tags`, { method: "PATCH", body: JSON.stringify({ tags }) })
+    return this.request(`/objects/${encodeURIComponent(objectId)}/tags`, { method: "PATCH", body: JSON.stringify({ tags }) })
   }
 
   /**
@@ -3129,6 +3131,7 @@ export class PixelLabClient {
     if (opts.direction) query.set("direction", opts.direction)
     const suffix = query.size ? `?${query}` : ""
     const pathname = `/${kind}s/${encodeURIComponent(id)}/${format}${suffix}`
+    assertNoDotSegments("PixelLab", pathname)
     const auth = this.apiKey.startsWith("Bearer ") ? this.apiKey : `Bearer ${this.apiKey}`
     const res = await this.http(`${BASE}${pathname}`, { headers: { Authorization: auth } })
     if (!res.ok) {

@@ -118,6 +118,8 @@ export async function submit(
   let failed = 0
   let spent = 0
   let lastSubmitAt = 0
+  /** Why waiting for a generation slot gave up, once it has. */
+  let slotTimedOut: string | null = null
 
   /** Jobs submitted this run not yet observed as settled, with their generator. */
   const inFlight = new Map<string, ResolvedSpec>()
@@ -251,14 +253,52 @@ export async function submit(
       }
       continue
     }
-    await waitForSlot()
+    try {
+      // One stuck slot is not a reason to wait the full timeout again for
+      // every item after it: the rest of the batch is reported unsubmitted.
+      if (slotTimedOut) throw new Error(`not submitted: ${slotTimedOut}`)
+      try {
+        await waitForSlot()
+      } catch (err) {
+        slotTimedOut = err instanceof Error ? err.message : String(err)
+        throw err
+      }
 
-    const since = Date.now() - lastSubmitAt
-    if (since < spacing) await sleep(spacing - since)
+      const since = Date.now() - lastSubmitAt
+      if (since < spacing) await sleep(spacing - since)
 
-    // Planning already checked this dependency, but inputs can change while a
-    // long batch waits for a provider slot. Recheck at the spending boundary.
-    await requireRevisionReady(spec, lock)
+      // Planning already checked this dependency, but inputs can change while a
+      // long batch waits for a provider slot. Recheck at the spending boundary.
+      await requireRevisionReady(spec, lock)
+    } catch (err) {
+      // Nothing was sent, so nothing was spent: this item fails, the rest of
+      // the batch still runs, and the caller still gets its counts.
+      const message = err instanceof Error ? err.message : String(err)
+      failed++
+      const previous = lock.entries[key]
+      const resumable = previous?.jobId && previous.submissionComplete === false && previous.specHash === spec.specHash
+      upsert(lock, key, {
+        styleId: spec.styleId,
+        assetId: spec.assetId,
+        specHash: spec.specHash,
+        generator: spec.generator,
+        prompt: spec.prompt,
+        width: spec.width,
+        height: spec.height,
+        status: "failed",
+        error: message,
+        outputs: previous?.outputs ?? [],
+        providerMetadata: previous?.providerMetadata ?? {},
+        // A partial submission from an earlier run keeps its estimate and ids.
+        cost: resumable ? previous.cost : 0,
+        costUnit: resumable ? previous.costUnit : estimate.unit,
+        provider: provider.id,
+      })
+      writeBatchMembers(spec, key, message)
+      await saveLock(lockPath, lock)
+      log(`  FAILED ${key}: ${message}`)
+      continue
+    }
 
     // A batch leader's one call must cover every member, or none of it
     // should spend: checked before submit() runs, not after, so an

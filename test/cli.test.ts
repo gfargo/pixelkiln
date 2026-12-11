@@ -166,6 +166,54 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["gen", "--style", "--force"])).toThrow(/needs a value/)
   })
 
+  it("refuses a repeated single-value flag instead of keeping the first", () => {
+    expect(() => parseArgs(["plan", "--manifest", "a.json", "--manifest", "b.json"]))
+      .toThrow(/--manifest was given more than once \("a\.json", then "b\.json"\)/)
+    expect(() => parseArgs(["pack", "--out", "x.png", "--out=y.png"])).toThrow(/--out was given more than once/)
+    expect(() => parseArgs(["adopt", "--seed", "1", "--seed", "1"])).toThrow(/--seed was given more than once/)
+    // Flags meant to repeat still accumulate.
+    const args = parseArgs([
+      "gen", "--style", "a", "--style", "b", "--only", "x", "--only", "y", "--budget", "pixellab=1", "--budget", "comfyui=2",
+    ])
+    expect(args.styles).toEqual(["a", "b"])
+    expect(args.assets).toEqual(["x", "y"])
+    expect(args.providerBudgets).toEqual({ pixellab: 1, comfyui: 2 })
+    expect(parseArgs(["adopt", "--step", "one", "--step", "two"]).steps).toEqual(["one", "two"])
+  })
+
+  it("rejects blank and non-decimal numbers that Number() would quietly accept", () => {
+    expect(() => parseArgs(["adopt", "--seed", ""])).toThrow(/--seed must be a whole number/)
+    expect(() => parseArgs(["gen", "--budget", ""])).toThrow(/non-negative number/)
+    expect(() => parseArgs(["gen", "--budget", "pixellab="])).toThrow(/provider=number/)
+    expect(() => parseArgs(["gen", "--budget", "0x10"])).toThrow(/non-negative number/)
+    expect(() => parseArgs(["gen", "--budget", "1e3"])).toThrow(/non-negative number/)
+    expect(() => parseArgs(["gen", "--budget", "Infinity"])).toThrow(/non-negative number/)
+    expect(() => parseArgs(["pack", "--columns", "1e1"])).toThrow(/--columns must be a whole number/)
+    expect(() => parseArgs(["pick", "--port", "0b1010"])).toThrow(/--port must be a whole number/)
+    expect(() => parseArgs(["pick", "--port", " "])).toThrow(/--port must be a whole number/)
+    expect(parseArgs(["gen", "--budget", ".5"]).budget).toBe(0.5)
+    expect(parseArgs(["gen", "--budget", "pixellab= 2.50 "]).providerBudgets).toEqual({ pixellab: 2.5 })
+    expect(parseArgs(["unzoom", "--quantize", "-1"]).quantize).toBe(-1)
+  })
+
+  it("accepts --flag=value for value flags and refuses it for switches", () => {
+    expect(parseArgs(["gen", "--budget=5"]).budget).toBe(5)
+    expect(parseArgs(["gen", "--style=a,b", "--style", "c"]).styles).toEqual(["a", "b", "c"])
+    expect(parseArgs(["adopt", "--note=a=b, c"]).note).toBe("a=b, c")
+    expect(parseArgs(["adopt", "--note=--literal"]).note).toBe("--literal")
+    expect(() => parseArgs(["gen", "--force=yes"])).toThrow(/--force takes no value/)
+    expect(() => parseArgs(["gen", "--bugdet=5"])).toThrow(/Unknown flag "--bugdet"/)
+    expect(() => parseArgs(["adopt", "--note=--force"])).toThrow(/needs a value/)
+  })
+
+  it("takes a value that starts with a dash unless it is a flag", () => {
+    expect(parseArgs(["adopt", "--note", "-fixed outline"]).note).toBe("-fixed outline")
+    expect(parseArgs(["adopt", "--note", "-1"]).note).toBe("-1")
+    expect(() => parseArgs(["adopt", "--note", "-y"])).toThrow(/--note needs a value/)
+    // A double-dash word is a forgotten value or a misspelled flag, never a value.
+    expect(() => parseArgs(["pack", "--out", "--forse"])).toThrow(/--out needs a value/)
+  })
+
   // NaN compares false against every cost, which would disable the cap silently.
   it("rejects a non-numeric budget", () => {
     expect(() => parseArgs(["gen", "--budget", "lots"])).toThrow(/non-negative number/)

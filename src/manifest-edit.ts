@@ -30,11 +30,16 @@ import {
  */
 const HexSha = z.string().regex(/^[0-9a-f]{64}$/)
 
-/** A project file a revision reads: inside the project, so a form cannot point a revision at an arbitrary path. */
-const ProjectFileSchema = z
-  .string()
-  .min(1)
-  .refine((file) => !path.isAbsolute(file) && !file.split(/[\\/]/).includes(".."), "must be a path inside the project")
+/** Relative, on any platform, with no `..` segment: it cannot leave the manifest's directory. */
+function insideProject(file: string): boolean {
+  return !path.isAbsolute(file) && !/^([a-z]:)?[\\/]/i.test(file) && !file.split(/[\\/]/).includes("..")
+}
+
+/** A project file an edit names: inside the project, so a form cannot point the manifest at an arbitrary path. */
+const ProjectFileSchema = z.string().min(1).refine(insideProject, "must be a path inside the project")
+
+/** An asset's output folder below its style's `outDir`; empty means none. */
+const CategorySchema = z.string().refine(insideProject, "category must be a path inside the project")
 
 /** A JSON-safe subset of `AssetSchema` that is sensible to change in a form. */
 const AssetPatchSchema = z
@@ -42,7 +47,7 @@ const AssetPatchSchema = z
     prompt: z.string().optional(),
     /** Per-style override for the style being viewed; null removes it. */
     promptForStyle: z.object({ styleId: z.string().min(1), prompt: z.string().nullable() }).optional(),
-    category: z.string().nullable().optional(),
+    category: CategorySchema.nullable().optional(),
     width: z.number().int().nullable().optional(),
     height: z.number().int().nullable().optional(),
     size: z.number().int().nullable().optional(),
@@ -96,7 +101,7 @@ const NewAssetSchema = z
   .object({
     /** A portrait, an outfit, or a mirror has none of its own; the loader says where one is needed. */
     prompt: z.string().optional(),
-    category: z.string().optional(),
+    category: CategorySchema.optional(),
     width: z.number().int().optional(),
     height: z.number().int().optional(),
     size: z.number().int().optional(),
@@ -189,7 +194,7 @@ const NewAssetSchema = z
             mode: z.literal("animate-skeleton"),
             from: z.string().min(1),
             /** Manifest-relative; checked when the manifest is loaded, like every revision input. */
-            keypointsFile: z.string().min(1),
+            keypointsFile: ProjectFileSchema,
             direction: CharacterDirectionSchema,
             description: z.string().min(1).optional(),
             skeletonTemplate: z.string().min(1).optional(),
@@ -204,7 +209,7 @@ const NewAssetSchema = z
     /** A bust of an existing character. */
     portrait: CharacterPortraitSchema.optional(),
     /** An existing loop re-clothed from a reference image (uploaded first). */
-    outfit: CharacterOutfitSchema.optional(),
+    outfit: CharacterOutfitSchema.extend({ reference: ProjectFileSchema }).optional(),
     /** An equipment item of a `character` base or state (`slot`), or that item put on one of its loops (`item`). */
     equipment: CharacterEquipmentSchema.optional(),
     /** Another asset of the same style, flipped; free. */
@@ -213,9 +218,9 @@ const NewAssetSchema = z
      * `character`/`objectPro` bases: the subject's own sprite (uploaded
      * first), or one per direction, which PixelLab rotates instead of drawing.
      */
-    reference: z.union([z.string().min(1), z.record(CharacterDirectionSchema, z.string().min(1))]).optional(),
+    reference: z.union([ProjectFileSchema, z.record(CharacterDirectionSchema, ProjectFileSchema)]).optional(),
     /** `character` pro bases: a concept image that seeds the design. */
-    concept: z.string().min(1).optional(),
+    concept: ProjectFileSchema.optional(),
     /** `character` pro bases: another character in the style whose look this one follows. */
     styleCharacter: z.string().min(1).optional(),
     /** `character` standard humanoid bases: this character's proportions, over the style's. */
@@ -252,9 +257,7 @@ const NewStyleSchema = z
   .object({
     generator: z.enum(["character", "objectPro"]),
     /** Where the style's art is written, inside the project. */
-    outDir: z.string().min(1).refine((dir) => !dir.split(/[\\/]/).includes("..") && !/^([a-z]:)?[\\/]/i.test(dir), {
-      message: "outDir must be a path inside the project",
-    }),
+    outDir: z.string().min(1).refine(insideProject, { message: "outDir must be a path inside the project" }),
     size: z.number().int().min(16).max(256).optional(),
     mode: CharacterModeSchema.optional(),
     directions: z.union([z.literal(4), z.literal(8)]).optional(),
@@ -292,7 +295,7 @@ const SetSourceEdit = z
     assetId: z.string().min(1),
     styleId: z.string().min(1),
     /** Manifest-relative path of the art that stands in for this asset in this style. */
-    source: z.string().min(1),
+    source: ProjectFileSchema,
   })
   .strict()
 const ClearSourceEdit = z
@@ -595,6 +598,48 @@ function applyEdit(raw: RawManifest, edit: SingleEdit | ManifestEdit): void {
   }
 }
 
+/** Every file a resolved spec writes, with the asset that owns it. */
+function writtenFiles(specs: ResolvedSpec[]): Array<[string, string]> {
+  return specs.flatMap((spec) => {
+    const key = `${spec.styleId}/${spec.assetId}`
+    return [[key, spec.outFile] as [string, string], ...(spec.quality ? [[key, spec.quality.outFile] as [string, string]] : [])]
+  })
+}
+
+function within(dir: string, file: string): boolean {
+  const relative = path.relative(dir, file)
+  return !relative.startsWith("..") && !path.isAbsolute(relative)
+}
+
+/**
+ * An edit may not make the manifest write outside its own directory. A
+ * manifest can already do so on purpose, with a style whose `outDir` is
+ * `../game/assets`, so a destination under an output folder the manifest
+ * declared before the edit is still allowed. The original is loaded only
+ * when a candidate output is outside the project at all.
+ */
+async function refuseOutputsOutsideProject(absolute: string, specs: ResolvedSpec[]): Promise<void> {
+  const root = path.dirname(absolute)
+  const outside = writtenFiles(specs).filter(([, file]) => !within(root, file))
+  if (!outside.length) return
+  const allowed: string[] = []
+  try {
+    const before = await loadManifest(absolute)
+    for (const style of Object.values(before.manifest.styles)) {
+      allowed.push(path.resolve(before.root, style.outDir))
+      if (style.quality) allowed.push(path.resolve(before.root, style.quality.outDir))
+    }
+  } catch {
+    // A manifest that does not load today vouches for no folder outside the project.
+  }
+  const escaped = outside.find(([, file]) => !allowed.some((dir) => within(dir, file)))
+  if (escaped) {
+    throw new ManifestEditError(
+      `${escaped[0]} would write ${escaped[1]}, outside the project at ${root} and every output folder it already declares`,
+    )
+  }
+}
+
 /**
  * The edited manifest, written beside the real one and resolved through the
  * real loader so relative style images, workflows, and sources resolve
@@ -636,6 +681,7 @@ async function withCandidate<T>(
       const message = error instanceof Error ? error.message : String(error)
       throw new ManifestEditError(message.replace(tmp, absolute))
     }
+    await refuseOutputsOutsideProject(absolute, specs)
     return await use({ absolute, original, next, tmp, specs })
   } finally {
     await rm(tmp, { force: true })
@@ -651,15 +697,40 @@ export async function applyManifestEdit(
   manifestPath: string,
   edit: ManifestEdit,
 ): Promise<ManifestEditResult> {
-  return withCandidate<ManifestEditResult>(
-    manifestPath,
-    edit,
-    async ({ absolute, next, tmp }) => {
-      await rename(tmp, absolute)
-      return { manifestPath: absolute, sha256: sha256(next), changed: true }
-    },
-    (absolute, original) => ({ manifestPath: absolute, sha256: sha256(original), changed: false }),
+  return serializeEdits(path.resolve(manifestPath), () =>
+    withCandidate<ManifestEditResult>(
+      manifestPath,
+      edit,
+      async ({ absolute, original, next, tmp }) => {
+        // Resolving the candidate can take a while; a write that landed in
+        // the meantime (another process, or a hand edit) must not be lost.
+        if (sha256(await readFile(absolute, "utf8")) !== sha256(original)) throw new ManifestDriftError(absolute)
+        await rename(tmp, absolute)
+        return { manifestPath: absolute, sha256: sha256(next), changed: true }
+      },
+      (absolute, original) => ({ manifestPath: absolute, sha256: sha256(original), changed: false }),
+    ),
   )
+}
+
+/**
+ * Edits of one manifest run one at a time in this process. Each checks
+ * `expectedSha256`, then resolves the candidate, then renames it into place;
+ * two overlapping edits would both pass the check and the second rename
+ * would silently drop the first. Queued, the second sees the first's bytes
+ * and is refused as drift.
+ */
+const editQueues = new Map<string, Promise<unknown>>()
+
+function serializeEdits<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const previous = editQueues.get(key) ?? Promise.resolve()
+  const next = previous.catch(() => {}).then(run)
+  editQueues.set(key, next)
+  const cleanup = () => {
+    if (editQueues.get(key) === next) editQueues.delete(key)
+  }
+  void next.then(cleanup, cleanup)
+  return next
 }
 
 /** What an edit would cost to generate, before it is saved. */

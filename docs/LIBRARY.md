@@ -574,7 +574,12 @@ such as `retrodiffusion://` and `comfyui://` over temporary download URLs.
 Scenario uses the same rule with `scenario://` asset references.
 
 `submit` validates adapter estimates again at the spending boundary and returns
-`{ spent, unit }` for successful submissions. Lock entries retain fractional
+`{ spent, unit }` for successful submissions. An item it cannot send (a
+revision parent that changed or is no longer ready, or no generation slot
+freeing up before `slotTimeoutMs`) is recorded as failed at no cost and counted
+in `failed`; the rest of the batch still runs, and once a slot wait has timed
+out the remaining provider items are reported unsubmitted rather than each
+waiting again. Lock entries retain fractional
 costs with their unit; use `spendByUnit(lock)` for history. Use
 `measureBalanceChange(before, after)` when the provider exposes authoritative
 balance readings and keep that observed delta distinct from the estimate.

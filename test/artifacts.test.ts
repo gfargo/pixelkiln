@@ -6,6 +6,7 @@ import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import { existsSync } from "node:fs"
 import {
+  ARTIFACT_KINDS,
   createArtifactBundleManifest,
   verifyArtifactBundle,
   withArtifactManifest,
@@ -259,6 +260,41 @@ describe("transactional artifact bundles", () => {
     )
     expect(await readFile(output, "utf8")).toBe("version three")
     expect((await verifyArtifactBundle(manifestPath)).current).toBe(true)
+  })
+
+  it("records parallax among the artifact kinds", () => {
+    expect(ARTIFACT_KINDS).toContain("parallax")
+  })
+
+  it.each(ARTIFACT_KINDS)("reads back and re-exports its own %s companion without --force", async (kind) => {
+    const output = path.join(dir, "layer.png")
+    const manifestPath = path.join(dir, "layer.pixelkiln.json")
+    const provenance = { kind, sources: [], options: { step: 1 } }
+    await writeManagedArtifactBundle(manifestPath, [{ path: output, data: "first" }], provenance)
+
+    const verification = await verifyArtifactBundle(manifestPath)
+    expect(verification.current).toBe(true)
+    await writeManagedArtifactBundle(
+      manifestPath,
+      [{ path: output, data: "second" }],
+      { ...provenance, options: { step: 2 } },
+    )
+    expect(await readFile(output, "utf8")).toBe("second")
+    expect((await verifyArtifactBundle(manifestPath)).current).toBe(true)
+  })
+
+  it("rejects a companion manifest whose kind is not a known artifact kind", async () => {
+    const output = path.join(dir, "layer.png")
+    const manifestPath = path.join(dir, "layer.pixelkiln.json")
+    await writeManagedArtifactBundle(manifestPath, [{ path: output, data: "first" }], {
+      kind: "parallax",
+      sources: [],
+      options: {},
+    })
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8"))
+    manifest.kind = "sprite"
+    await writeFile(manifestPath, JSON.stringify(manifest))
+    await expect(verifyArtifactBundle(manifestPath)).rejects.toThrow("not a PixelKiln artifact bundle manifest")
   })
 
   it("requires force when existing provenance was modified", async () => {

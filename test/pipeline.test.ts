@@ -341,6 +341,84 @@ describe("submit", () => {
   })
 })
 
+describe("submit keeps going past an item it cannot send", () => {
+  const items = (specs: Awaited<ReturnType<typeof project>>["specs"], order: string[]) =>
+    order.map((assetId) => {
+      const spec = specs.find((each) => each.assetId === assetId)!
+      return { spec, key: lockKey(spec.styleId, spec.assetId), state: "missing" as const, reason: "test" }
+    })
+
+  it("fails a revision whose parent is not ready, at no cost, and still submits the rest", async () => {
+    const provider = new FakeProvider({ candidates: 1 })
+    const { loaded, specs } = await project({
+      generator: "map",
+      assets: {
+        anvil: { prompt: "an anvil" },
+        cracked: { prompt: "a cracked anvil", revision: { mode: "image-to-image", from: "anvil" } },
+        hammer: { prompt: "a hammer" },
+      },
+    })
+    const lock = emptyLock()
+    const logs: string[] = []
+
+    // The parent has no generation yet, so the revision is refused at the
+    // spending boundary; it must not take the hammer down with it.
+    const res = await submit(provider, loaded, items(specs, ["cracked", "hammer"]), lock, lockPath, {
+      spacingMs: 0,
+      onProgress: (line) => logs.push(line),
+    })
+
+    expect(res).toMatchObject({ submitted: 1, failed: 1 })
+    expect(res.spent).toBe(provider.estimate(specs.find((spec) => spec.assetId === "hammer")!).amount)
+    expect(provider.submissions).toHaveLength(1)
+    const cracked = lock.entries[lockKey("base", "cracked")]!
+    expect(cracked).toMatchObject({ status: "failed", cost: 0, provider: provider.id })
+    expect(cracked.error).toMatch(/anvil/)
+    expect(lock.entries[lockKey("base", "hammer")]!.status).toBe("processing")
+    expect(logs.some((line) => line.startsWith("  FAILED base/cracked:"))).toBe(true)
+    // The failure is on disk too, not only in memory.
+    expect((await loadLock(lockPath)).entries[lockKey("base", "cracked")]!.status).toBe("failed")
+  })
+
+  it("fails the item whose slot wait timed out, reports the rest unsubmitted without waiting again, and returns counts", async () => {
+    const provider = new FakeProvider({ candidates: 1 })
+    let polls = 0
+    const stuck = Object.assign(Object.create(Object.getPrototypeOf(provider)), provider, {
+      rateLimit: () => ({ spacingMs: 0, maxInFlight: 1 }),
+      poll: async () => {
+        polls++
+        return { status: "processing" as const }
+      },
+    })
+    const { loaded, specs } = await project({
+      generator: "map",
+      assets: { anvil: { prompt: "an anvil" }, hammer: { prompt: "a hammer" }, tongs: { prompt: "tongs" } },
+    })
+    const lock = emptyLock()
+
+    let pollsWhenHammerFailed = -1
+    const res = await submit(stuck, loaded, items(specs, ["anvil", "hammer", "tongs"]), lock, lockPath, {
+      slotPollMs: 1,
+      slotTimeoutMs: 30,
+      onProgress: (line) => {
+        if (line.startsWith("  FAILED base/hammer:")) pollsWhenHammerFailed = polls
+      },
+    })
+
+    expect(res).toMatchObject({ submitted: 1, failed: 2 })
+    expect(provider.submissions).toHaveLength(1)
+    const hammer = lock.entries[lockKey("base", "hammer")]!
+    const tongs = lock.entries[lockKey("base", "tongs")]!
+    expect(hammer).toMatchObject({ status: "failed", cost: 0 })
+    expect(hammer.error).toMatch(/Timed out waiting for a generation slot/)
+    expect(tongs).toMatchObject({ status: "failed", cost: 0 })
+    expect(tongs.error).toMatch(/^not submitted: Timed out waiting for a generation slot/)
+    // tongs did not sit through a second full timeout.
+    expect(pollsWhenHammerFailed).toBeGreaterThan(0)
+    expect(polls).toBe(pollsWhenHammerFailed)
+  })
+})
+
 describe("poll", () => {
   it("routes a multi-candidate job to review", async () => {
     const provider = new FakeProvider({ candidates: 4 })

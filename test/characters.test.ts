@@ -1239,8 +1239,11 @@ describe("the pipeline", () => {
     expect(item.state).toBe("blocked")
     expect(item.reason).toMatch(/state parent cast\/mira is not ready: parent is not in the lockfile/)
     // Forced past planning, submit refuses at the spending boundary.
-    const result = await submit(provider, p.loaded, [{ spec: state, key: "cast/mira.chair_spin", state: "missing", reason: "forced" }], p.lock, p.lockPath, { spacingMs: 0 }).catch((e: Error) => e)
-    expect(String(result)).toMatch(/cast\/mira/)
+    // The item fails at no cost; the batch it is in would carry on.
+    const result = await submit(provider, p.loaded, [{ spec: state, key: "cast/mira.chair_spin", state: "missing", reason: "forced" }], p.lock, p.lockPath, { spacingMs: 0 })
+    expect(result).toMatchObject({ submitted: 0, failed: 1, spent: 0 })
+    expect(p.lock.entries["cast/mira.chair_spin"]).toMatchObject({ status: "failed", cost: 0 })
+    expect(p.lock.entries["cast/mira.chair_spin"]!.error).toMatch(/cast\/mira/)
     expect(client.calls).toEqual([])
   })
 

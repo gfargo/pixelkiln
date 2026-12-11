@@ -346,8 +346,11 @@ describe("the pipeline", () => {
     const provider = new PixelLabProvider(client as never)
     const p = await openProject(file, { env: false })
     const state = p.specs.find((s) => s.assetId === "rune.charged")!
-    const result = await submit(provider, p.loaded, [{ spec: state, key: "props/rune.charged", state: "missing", reason: "forced" }], p.lock, p.lockPath, { spacingMs: 0 }).catch((e: Error) => e)
-    expect(String(result)).toMatch(/props\/rune/)
+    // The item fails at no cost; the batch it is in would carry on.
+    const result = await submit(provider, p.loaded, [{ spec: state, key: "props/rune.charged", state: "missing", reason: "forced" }], p.lock, p.lockPath, { spacingMs: 0 })
+    expect(result).toMatchObject({ submitted: 0, failed: 1, spent: 0 })
+    expect(p.lock.entries["props/rune.charged"]).toMatchObject({ status: "failed", cost: 0 })
+    expect(p.lock.entries["props/rune.charged"]!.error).toMatch(/props\/rune/)
     expect(client.calls).toEqual([])
   })
 
