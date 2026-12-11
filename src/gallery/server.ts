@@ -295,11 +295,19 @@ export async function serveGallery(opts: GalleryServerOptions): Promise<GalleryS
     if (req.method !== "GET" && req.method !== "HEAD") return fail(405, "the gallery is read-only")
     if (url.pathname === "/api/skeleton") {
       if (!opts.skeleton) return fail(404, "skeleton estimates need the gallery started with --edit")
-      return json(200, opts.skeleton.status())
+      try {
+        return json(200, await opts.skeleton.status())
+      } catch (err) {
+        return reportError("skeleton status", err)
+      }
     }
     if (url.pathname === "/api/jobs") {
       if (!opts.generate) return fail(404, "generation is off")
-      return json(200, opts.generate.status())
+      try {
+        return json(200, await opts.generate.status())
+      } catch (err) {
+        return reportError("job status", err)
+      }
     }
     if (url.pathname === "/api/editor") {
       if (!opts.editor) return fail(404, "the in-browser editor is off for this gallery")
@@ -312,7 +320,12 @@ export async function serveGallery(opts: GalleryServerOptions): Promise<GalleryS
     const editorMatch = /^\/editor\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)$/.exec(url.pathname)
     if (editorMatch) {
       if (!opts.editor) return fail(404, "the in-browser editor is off for this gallery")
-      const file = await opts.editor.file(editorMatch[1]!, editorMatch[2]!)
+      let file: Awaited<ReturnType<GalleryEditorHandlers["file"]>>
+      try {
+        file = await opts.editor.file(editorMatch[1]!, editorMatch[2]!)
+      } catch (err) {
+        return reportError("editor file", err)
+      }
       if (!file) return fail(404, "that editor file is not installed; check /api/editor")
       res.writeHead(200, {
         "Content-Type": file.contentType,

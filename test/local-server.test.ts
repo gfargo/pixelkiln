@@ -3,6 +3,8 @@ import http from "node:http"
 import { serveGallery } from "../src/gallery/server.ts"
 import { serveReviewPage } from "../src/pick/review-server.ts"
 import type { GalleryBuild } from "../src/gallery/snapshot.ts"
+import type { GalleryEditorHandlers } from "../src/gallery/editor.ts"
+import type { GallerySkeletonHandlers } from "../src/gallery/skeleton.ts"
 
 /**
  * A raw request, so a test can send the Host header a browser would send for
@@ -208,6 +210,43 @@ describe("gallery request checks", () => {
       expect(res.status).toBe(403)
       expect(edited).toEqual([])
     } finally {
+      await server.close()
+    }
+  })
+
+  it("answers a failing skeleton status or editor file with an error instead of crashing", async () => {
+    const skeleton = {
+      estimate: async () => {
+        throw new Error("unused")
+      },
+      status: () => {
+        throw new Error("skeleton session is unreadable")
+      },
+    } as unknown as GallerySkeletonHandlers
+    const editor = {
+      status: async () => ({ installed: false }),
+      install: async () => ({ installed: false }),
+      file: async () => {
+        throw new Error("editor build is unreadable")
+      },
+    } as unknown as GalleryEditorHandlers
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => unhandled.push(reason)
+    process.on("unhandledRejection", onUnhandled)
+    const server = await serveGallery({ open: false, load: emptyBuild, skeleton, editor })
+    try {
+      const status = await fetch(new URL("/api/skeleton", server.url))
+      expect(status.status).toBe(500)
+      expect(await status.text()).toContain("skeleton session is unreadable")
+      const file = await fetch(new URL("/editor/v1/index.html", server.url))
+      expect(file.status).toBe(500)
+      expect(await file.text()).toContain("editor build is unreadable")
+      // Still serving after both failures.
+      expect((await fetch(new URL("/api/gallery.json", server.url))).status).toBe(200)
+      await new Promise((r) => setTimeout(r, 20))
+      expect(unhandled).toEqual([])
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
       await server.close()
     }
   })
