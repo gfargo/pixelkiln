@@ -1,3 +1,12 @@
+## [0.152.6](https://github.com/gfargo/pixelkiln/compare/v0.152.5...v0.152.6) (2026-12-11)
+
+
+### Bug Fixes
+
+* **http:** cap downloads while streaming and bound retry waits ([6af9661](https://github.com/gfargo/pixelkiln/commit/6af96614cda25360aa240fe233cb0dae299955c6))
+* **jpeg:** limit decoded size and stop at the end of scan data ([cd3d236](https://github.com/gfargo/pixelkiln/commit/cd3d23629550edf8cc89eee7bed8c03ab9d27db1))
+* **zip:** bound inflation of export archives and verify CRC-32 ([f5d0d02](https://github.com/gfargo/pixelkiln/commit/f5d0d021aee75347abe7c69a876e8a5bb6121ee7))
+
 ## [0.152.5](https://github.com/gfargo/pixelkiln/compare/v0.152.4...v0.152.5) (2026-12-11)
 
 
