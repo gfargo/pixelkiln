@@ -3,19 +3,30 @@ import { defineConfig } from "tsup"
 import { bundleGalleryClient } from "./src/gallery/client-bundle.ts"
 
 /**
- * Two bundles from one config: the library (ESM + CJS with types) and the
- * CLI (ESM). The gallery page reads its stylesheet and client script from
- * `client/` next to the module at runtime, so the stylesheet is copied and
- * the client script bundled beside them; `shims` gives the CJS build an
+ * Two bundles. The ESM build takes the library and the CLI as entries of one
+ * build with code splitting, so the CLI imports the library from a shared
+ * chunk instead of carrying a second copy of it. The CommonJS build is the
+ * library alone, for `require`.
+ *
+ * Chunks land in `dist/` beside the entries, so every module-relative URL
+ * (`client/`, `../package.json`, `../recipes/`) resolves the same from a chunk
+ * as from an entry. The gallery page reads its stylesheet and client script
+ * from `client/` next to the module at runtime, so the stylesheet is copied
+ * and the client script bundled beside them; `shims` gives the CJS build an
  * `import.meta.url` to resolve them from.
+ *
+ * No source maps: the bundles are unminified and keep a `// src/<file>.ts`
+ * marker above each module, so stack traces stay readable without them, and
+ * the maps were half of the published package.
  */
 export default defineConfig([
   {
-    entry: ["src/index.ts"],
-    format: ["esm", "cjs"],
-    dts: true,
+    entry: { index: "src/index.ts", cli: "src/cli.ts" },
+    format: ["esm"],
+    splitting: true,
+    dts: { entry: { index: "src/index.ts" } },
     clean: true,
-    sourcemap: true,
+    sourcemap: false,
     shims: true,
     onSuccess: async () => {
       mkdirSync("dist/client", { recursive: true })
@@ -24,9 +35,10 @@ export default defineConfig([
     },
   },
   {
-    entry: ["src/cli.ts"],
-    format: ["esm"],
+    entry: { index: "src/index.ts" },
+    format: ["cjs"],
     dts: true,
-    sourcemap: true,
+    sourcemap: false,
+    shims: true,
   },
 ])

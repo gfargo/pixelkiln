@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -60,6 +60,35 @@ try {
   }
   if (existsSync(path.join(installed, "src"))) {
     throw new Error("published package unexpectedly contains raw src/")
+  }
+
+  // Source maps, and a CLI bundle that carried its own copy of the library,
+  // once made up over half of the package. Keep both out, and keep the whole
+  // install under a budget so a new heavy file is a decision, not an accident.
+  const shipped = []
+  const walk = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const resolved = path.join(directory, entry.name)
+      if (entry.isDirectory()) {
+        if (entry.name !== "node_modules") walk(resolved)
+      } else {
+        shipped.push({ file: path.relative(installed, resolved).split(path.sep).join("/"), size: statSync(resolved).size })
+      }
+    }
+  }
+  walk(installed)
+  const maps = shipped.filter(({ file }) => file.endsWith(".map"))
+  if (maps.length > 0) {
+    throw new Error(`published package contains source maps: ${maps.map(({ file }) => file).join(", ")}`)
+  }
+  const budget = 10 * 1024 * 1024
+  const unpacked = shipped.reduce((sum, { size }) => sum + size, 0)
+  if (unpacked > budget) {
+    const largest = [...shipped].sort((a, b) => b.size - a.size).slice(0, 5)
+    throw new Error(
+      `published package is ${(unpacked / 1024 / 1024).toFixed(1)} MB unpacked, over its ${budget / 1024 / 1024} MB budget; ` +
+        `largest: ${largest.map(({ file, size }) => `${file} (${(size / 1024).toFixed(0)} KB)`).join(", ")}`,
+    )
   }
 
   const installedManifest = JSON.parse(readFileSync(path.join(installed, "package.json"), "utf8"))
