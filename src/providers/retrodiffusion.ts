@@ -1,6 +1,7 @@
 import { fetchWithRetry, readCapped, type RetryInit, type RetryingFetch, type RetryOptions } from "../http.ts"
 import { MAX_DOWNLOAD_BYTES } from "../client.ts"
-import { ProviderError } from "../errors.ts"
+import { ProviderError, UsageError } from "../errors.ts"
+import { parseJsonBody, providerFailure, withSignal } from "../provider-transport.ts"
 import { paletteSwatch } from "../png.ts"
 import type {
   BalanceInfo,
@@ -8,6 +9,8 @@ import type {
   JobState,
   PollContext,
   Provider,
+  ProviderCallOptions,
+  SubmitContext,
 } from "../provider.ts"
 import type { Generator, ResolvedSpec, ResolvedStyleImage } from "../types.ts"
 import { MediaType, type MediaType as MediaKind } from "../media.ts"
@@ -46,24 +49,43 @@ interface TaskResponse {
   error?: string | { message?: string } | null
 }
 
-class RetroDiffusionClient {
-  private readonly request: RetryingFetch
+/** How to reach Retro Diffusion; everything is optional and nothing is read from the environment. */
+export interface RetroDiffusionClientOptions {
+  /** Sent as `X-RD-Token`. Calls that need it fail with a `UsageError` while it is missing. */
+  apiKey?: string
+  /** API root; `https://api.retrodiffusion.ai/v1` by default. */
+  baseUrl?: string
+  /** A `fetch`-shaped function every request goes through; the global fetch by default. */
+  fetch?: typeof fetch
+  /** Retry policy (attempts, per-attempt timeout, backoff sleep) for every request. */
+  retry?: RetryOptions
+}
 
-  constructor(
-    private readonly token: string | undefined,
-    private readonly baseUrl = DEFAULT_BASE_URL,
-    request?: typeof fetch,
-    retry?: RetryOptions,
-  ) {
-    this.request = fetchWithRetry(request, retry)
+/** Retro Diffusion REST client used by `RetroDiffusionProvider`. */
+export class RetroDiffusionClient {
+  readonly baseUrl: string
+  private readonly token: string | undefined
+  private readonly request: RetryingFetch
+  /** Set on a view made by `withSignal`; every request carries it. */
+  private readonly signal?: AbortSignal
+
+  constructor(options: RetroDiffusionClientOptions = {}) {
+    this.token = options.apiKey
+    this.baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/+$/, "")
+    this.request = fetchWithRetry(options.fetch, options.retry)
+  }
+
+  /** The same client with every request cancelled by `signal`; the original is unchanged. */
+  withSignal(signal: AbortSignal | undefined): this {
+    return withSignal(this, signal)
   }
 
   async submit(body: Record<string, unknown>): Promise<string> {
     // Billed on acceptance; a resend after a timeout or 5xx could bill twice.
     const response = await this.call("/inferences", { method: "POST", body: JSON.stringify(body), idempotent: false })
-    const taskId = (response as { task_id?: unknown }).task_id
+    const taskId = (response as { task_id?: unknown } | null)?.task_id
     if (typeof taskId !== "string" || !taskId) {
-      throw new Error("Retro Diffusion did not return an async task id")
+      throw new ProviderError("retrodiffusion", "Retro Diffusion did not return an async task id")
     }
     return taskId
   }
@@ -73,51 +95,69 @@ class RetroDiffusionClient {
       method: "POST",
       body: JSON.stringify({ ...body, check_cost: true }),
     })
-    const amount = (response as { balance_cost?: unknown }).balance_cost
+    const amount = (response as { balance_cost?: unknown } | null)?.balance_cost
     if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) {
-      throw new Error("Retro Diffusion returned an invalid cost quote")
+      throw new ProviderError("retrodiffusion", "Retro Diffusion returned an invalid cost quote")
     }
     return amount
   }
 
   async task(id: string): Promise<TaskResponse> {
-    return (await this.call(`/inferences/tasks/${encodeURIComponent(id)}`)) as TaskResponse
+    const response = await this.call(`/inferences/tasks/${encodeURIComponent(id)}`)
+    if (!response || typeof response !== "object" || typeof (response as { status?: unknown }).status !== "string") {
+      throw new ProviderError("retrodiffusion", `Retro Diffusion returned an invalid task ${id}`)
+    }
+    return response as TaskResponse
   }
 
   async balance(): Promise<number> {
     const response = await this.call("/inferences/credits")
-    const balance = (response as { balance?: unknown }).balance
+    const balance = (response as { balance?: unknown } | null)?.balance
     if (typeof balance !== "number" || !Number.isFinite(balance)) {
-      throw new Error("Retro Diffusion returned an invalid balance")
+      throw new ProviderError("retrodiffusion", "Retro Diffusion returned an invalid balance")
     }
     return balance
   }
 
   /** Result URLs are signed; no token header, and the same retry policy as the API. */
   async download(url: string): Promise<Buffer> {
-    const response = await this.request(url)
-    if (!response.ok) throw new ProviderError("retrodiffusion", `Retro Diffusion download failed (${response.status})`, { status: response.status })
-    return readCapped(response, MAX_DOWNLOAD_BYTES, "Retro Diffusion download")
+    let response: Response
+    let bytes: Buffer | null
+    try {
+      response = await this.request(url, this.signal ? { signal: this.signal } : {})
+      bytes = response.ok ? await readCapped(response, MAX_DOWNLOAD_BYTES, "Retro Diffusion download") : null
+    } catch (error) {
+      throw providerFailure("retrodiffusion", "Retro Diffusion download", error, this.signal)
+    }
+    if (!bytes) throw new ProviderError("retrodiffusion", `Retro Diffusion download failed (${response.status})`, { status: response.status })
+    return bytes
   }
 
   private async call(path: string, init: RetryInit = {}): Promise<unknown> {
-    if (!this.token) throw new Error("RD_API_KEY is not set")
-    const response = await this.request(`${this.baseUrl}${path}`, {
-      ...init,
-      headers: {
-        "Content-Type": "application/json",
-        "X-RD-Token": this.token,
-        ...init.headers,
-      },
-    })
-    const text = await response.text()
-    let value: unknown = null
+    if (!this.token) throw new UsageError("RD_API_KEY is not set")
+    let response: Response
+    let text: string
     try {
-      value = text ? JSON.parse(text) : null
-    } catch {
-      value = text
+      response = await this.request(`${this.baseUrl}${path}`, {
+        ...init,
+        ...(this.signal ? { signal: this.signal } : {}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-RD-Token": this.token,
+          ...init.headers,
+        },
+      })
+      text = await response.text()
+    } catch (error) {
+      throw providerFailure("retrodiffusion", `Retro Diffusion request to ${path}`, error, this.signal)
     }
     if (!response.ok) {
+      let value: unknown = text
+      try {
+        value = text ? JSON.parse(text) : null
+      } catch {
+        // An error page that is not JSON is reported as its text.
+      }
       const retry = response.headers.get("retry-after")
       const detail = retroError(value)
       throw new ProviderError(
@@ -127,29 +167,43 @@ class RetroDiffusionClient {
         { status: response.status },
       )
     }
-    return value
+    return parseJsonBody("retrodiffusion", `Retro Diffusion returned invalid JSON from ${path}`, text)
   }
 }
+
+/** `new RetroDiffusionProvider(options)` takes the client's options. */
+export type RetroDiffusionProviderOptions = RetroDiffusionClientOptions
 
 /** Experimental native pixel-art still, tileset, and animation adapter. */
 export class RetroDiffusionProvider implements Provider {
   readonly id = "retrodiffusion"
 
-  constructor(private readonly client: RetroDiffusionClient) {}
+  private readonly client: RetroDiffusionClient
+
+  /**
+   * Built from options (`{ apiKey, baseUrl, fetch, retry }`), from a client,
+   * or with neither for an offline provider. Only `fromEnv` and
+   * `forDownloads` read `RD_API_KEY`.
+   */
+  constructor(clientOrOptions: RetroDiffusionClient | RetroDiffusionProviderOptions = {}) {
+    this.client = clientOrOptions instanceof RetroDiffusionClient
+      ? clientOrOptions
+      : new RetroDiffusionClient(clientOrOptions)
+  }
 
   static fromEnv(): RetroDiffusionProvider {
-    return new RetroDiffusionProvider(new RetroDiffusionClient(process.env.RD_API_KEY))
+    return new RetroDiffusionProvider({ apiKey: process.env.RD_API_KEY })
   }
 
   static forOffline(): RetroDiffusionProvider {
-    return new RetroDiffusionProvider(new RetroDiffusionClient(undefined))
+    return new RetroDiffusionProvider()
   }
 
   static forDownloads(): RetroDiffusionProvider {
     // Ordinary public URLs and cached bytes need no credential. A durable
     // retrodiffusion:// reference resolves a fresh provider result and the
     // client reports a clear RD_API_KEY error only if that fallback is used.
-    return new RetroDiffusionProvider(new RetroDiffusionClient(process.env.RD_API_KEY))
+    return new RetroDiffusionProvider({ apiKey: process.env.RD_API_KEY })
   }
 
   supports(generator: Generator): boolean {
@@ -210,7 +264,13 @@ export class RetroDiffusionProvider implements Provider {
     }
   }
 
-  async submit(spec: ResolvedSpec, styleImages: ResolvedStyleImage[]): Promise<{ jobId: string }> {
+  async submit(
+    spec: ResolvedSpec,
+    styleImages: ResolvedStyleImage[],
+    _context?: SubmitContext,
+    callOptions?: ProviderCallOptions,
+  ): Promise<{ jobId: string }> {
+    const client = this.scoped(callOptions)
     this.validate(spec, styleImages)
     const options = retroOptions(spec)
     const promptStyle = resolvedPromptStyle(spec, options)
@@ -241,7 +301,7 @@ export class RetroDiffusionProvider implements Provider {
         ? { input_palette: paletteSwatch(spec.palette).toString("base64") }
         : {}),
     }
-    const quoted = await this.client.quote(body)
+    const quoted = await client.quote(body)
     const estimated = this.estimate(spec).amount
     if (quoted > estimated + 0.000001) {
       throw new Error(
@@ -250,12 +310,12 @@ export class RetroDiffusionProvider implements Provider {
       )
     }
     return {
-      jobId: await this.client.submit({ ...body, async: true, upload_outputs: true }),
+      jobId: await client.submit({ ...body, async: true, upload_outputs: true }),
     }
   }
 
-  async poll(jobId: string, generator: Generator, context?: PollContext): Promise<JobState> {
-    const task = await this.client.task(jobId)
+  async poll(jobId: string, generator: Generator, context?: PollContext, callOptions?: ProviderCallOptions): Promise<JobState> {
+    const task = await this.scoped(callOptions).task(jobId)
     if (task.status === "pending" || task.status === "running") return { status: "processing" }
     if (task.status === "failed") return { status: "failed", error: retroError(task.error) }
     if (task.status !== "succeeded") {
@@ -306,10 +366,11 @@ export class RetroDiffusionProvider implements Provider {
     return { objectId: `${jobId}#${index}`, sourceUrl: sourceRef(jobId, index, MediaType.PNG) }
   }
 
-  async download(url: string): Promise<Buffer> {
+  async download(url: string, callOptions?: ProviderCallOptions): Promise<Buffer> {
+    const client = this.scoped(callOptions)
     if (url.startsWith(`${SOURCE_PROTOCOL}//`)) {
       const reference = parseSourceRef(url)
-      const task = await this.client.task(reference.jobId)
+      const task = await client.task(reference.jobId)
       if (task.status !== "succeeded") {
         throw new Error(`Retro Diffusion task ${reference.jobId} is not ready`)
       }
@@ -319,20 +380,26 @@ export class RetroDiffusionProvider implements Provider {
           `Retro Diffusion task ${reference.jobId} has no output at index ${reference.index}`,
         )
       }
-      return this.downloadResolved(source)
+      return downloadResolved(client, source)
     }
-    return this.downloadResolved(url)
+    return downloadResolved(client, url)
   }
 
-  private async downloadResolved(url: string): Promise<Buffer> {
-    const data = /^data:[^;]+;base64,(.+)$/.exec(url)?.[1]
-    if (data) return Buffer.from(data, "base64")
-    return this.client.download(url)
+  async balance(callOptions?: ProviderCallOptions): Promise<BalanceInfo> {
+    return { unit: "usd", remaining: await this.scoped(callOptions).balance() }
   }
 
-  async balance(): Promise<BalanceInfo> {
-    return { unit: "usd", remaining: await this.client.balance() }
+  /** The client, cancelled by the caller's signal when one is given. */
+  private scoped(callOptions: ProviderCallOptions | undefined): RetroDiffusionClient {
+    callOptions?.signal?.throwIfAborted()
+    return this.client.withSignal(callOptions?.signal)
   }
+}
+
+async function downloadResolved(client: RetroDiffusionClient, url: string): Promise<Buffer> {
+  const data = /^data:[^;]+;base64,(.+)$/.exec(url)?.[1]
+  if (data) return Buffer.from(data, "base64")
+  return client.download(url)
 }
 
 function sourceRef(jobId: string, index: number, mediaType: MediaKind): string {

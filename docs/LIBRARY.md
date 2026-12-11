@@ -514,6 +514,52 @@ await poll(provider, lock, lockPath, { specs })
 await fetchAssets(provider, specs, lock, lockPath)
 ```
 
+### Build a provider in code
+
+`fromEnv()` reads credentials from `process.env`. A library caller can pass
+them instead: each built-in provider takes an options object with the key,
+the API root, a `fetch` to send through, and the retry policy. Nothing is read
+from the environment except the default base URL (`PIXELLAB_API_BASE`,
+`COMFYUI_BASE_URL`), and that is read when the client is constructed, not when
+the module loads. `PixelLabClient`, `RetroDiffusionClient`, `ScenarioClient`,
+and `ComfyUIClient` are exported with their option types, and each provider
+still accepts a client built by hand.
+
+```ts
+import { ComfyUIProvider, PixelLabProvider, RetroDiffusionProvider, ScenarioProvider } from "pixelkiln"
+
+const pixellab = new PixelLabProvider({ apiKey: secrets.pixellab, retry: { retries: 2, timeoutMs: 60_000 } })
+const retro = new RetroDiffusionProvider({ apiKey: secrets.rd, fetch: myFetch })
+const scenario = new ScenarioProvider({ apiKey: secrets.scenarioKey, apiSecret: secrets.scenarioSecret })
+const comfy = new ComfyUIProvider({ baseUrl: "http://gpu-box:8188" })
+```
+
+A call that needs a credential the provider was built without fails with a
+`UsageError` before any request is sent.
+
+### Cancel a call
+
+`submit`, `poll`, `download`, `balance`, and `checkConnection` take an optional
+last argument, `{ signal }`. Aborting the signal stops the request in flight,
+skips any retry, and rejects with the signal's reason (an `AbortError` unless
+you gave another), never a `ProviderError`. The per-attempt timeout still
+applies alongside your signal.
+
+```ts
+const controller = new AbortController()
+setTimeout(() => controller.abort(), 10_000)
+try {
+  const state = await retro.poll(jobId, "map", { spec }, { signal: controller.signal })
+} catch (err) {
+  if (controller.signal.aborted) console.log("cancelled; the job is still queued upstream")
+  else throw err
+}
+```
+
+Cancelling stops PixelKiln waiting; it does not cancel work the provider has
+already accepted. A custom provider may ignore the argument and still satisfies
+`Provider`.
+
 Provider-backed operations mutate the supplied lock object; persist at the
 workflow boundary with `saveLock`. See
 [provider comparison](../PROVIDERS.md) before selecting or implementing
@@ -548,8 +594,8 @@ Every built-in adapter sends its HTTP through `fetchWithRetry`, exported for
 custom providers. It retries transport failures, 408, 429, 500, 502, 503, and
 504 up to `MAX_RETRIES` (4) more times, waits on `Retry-After` when the server
 sends one and on exponential backoff with jitter otherwise, and gives each
-attempt its own 120-second timeout unless the caller passes a signal. An abort
-the caller asked for is never retried, and it also ends a wait between
+attempt its own 120-second timeout, alongside any signal the caller passes. An
+abort the caller asked for is never retried, and it also ends a wait between
 attempts at once, rejecting with the signal's reason. A `Retry-After` longer
 than `MAX_RETRY_AFTER_MS` (60 seconds) is not waited on: the throttled response
 goes back to the caller as the last one would. Pass `{ retries: 0 }` on a call
@@ -601,9 +647,9 @@ kinds a program might handle differently extend `PixelKilnError` and carry a
 
 | Class | `code` | Thrown by |
 |---|---|---|
-| `UsageError` | `usage` | `parseArgs`, `resolveSpecs` when a filter names an unknown style or asset |
+| `UsageError` | `usage` | `parseArgs`, `resolveSpecs` when a filter names an unknown style or asset; a built-in provider or `clientFromEnv` missing its API key |
 | `ProjectError` | `project` | `loadManifest`, `loadLock`, `loadWorkspace`, `openProject` |
-| `ProviderError` | `provider` | every built-in client on a failed request; `provider` and `status` say which and what. `PixelLabError` is one with the response `body`. |
+| `ProviderError` | `provider` | every built-in client on a failed request, including a refused connection or timeout (the original error is `cause`), a 2xx body that is not JSON or fails validation, and a download over the size limit; `provider` and `status` say which and what. `PixelLabError` is one with the response `body`. A caller's own abort is never one. |
 | `OverwriteRefusedError` | `refused-overwrite` | `revertGeneration`, `writeManagedArtifactBundle`, `installRecipe`, `snapshotQualityBaseline`; `files` lists what was left alone |
 | `BudgetError` | `budget` | `submit` and the CLI's balance checks |
 | `UnsupportedCapabilityError` | `capability` | `requireList`, `requireDelete`, `requireBalance` |

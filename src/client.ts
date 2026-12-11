@@ -1,7 +1,8 @@
 import type { CharacterDirection, CharacterProportions, ResolvedStyleImage, UiElement, UiPiece } from "./types.ts"
 import { z } from "zod"
-import { ProviderError } from "./errors.ts"
-import { fetchWithRetry, readCapped, type RetryInit, type RetryingFetch } from "./http.ts"
+import { ProviderError, UsageError } from "./errors.ts"
+import { DEFAULT_TIMEOUT_MS, fetchWithRetry, readCapped, type RetryInit, type RetryingFetch, type RetryOptions } from "./http.ts"
+import { parseJsonBody, providerFailure, withSignal } from "./provider-transport.ts"
 import { RigKeypointSchema, SkeletonKeypointSchema, SkeletonRigSchema, type PoseJoint, type RigJoint, type SkeletonKeypoint } from "./skeleton.ts"
 import { assertNoDotSegments } from "./url-path.ts"
 
@@ -15,7 +16,7 @@ import { assertNoDotSegments } from "./url-path.ts"
  * Notably this needs no LLM and no MCP client. It is ordinary HTTP.
  */
 
-const BASE = process.env.PIXELLAB_API_BASE ?? "https://api.pixellab.ai/v2"
+const PIXELLAB_DEFAULT_BASE_URL = "https://api.pixellab.ai/v2"
 
 export const MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
 /** The retry policy now lives in http.ts and is shared by every provider; these names stay for callers that import them from here. */
@@ -815,7 +816,7 @@ function validateResponse<S extends z.ZodTypeAny>(
     .slice(0, 4)
     .map((i) => `${i.path.join(".") || "response"}: ${i.message}`)
     .join("; ")
-  throw new Error(`Invalid PixelLab response for ${operation}: ${issues}`)
+  throw new ProviderError("pixellab", `Invalid PixelLab response for ${operation}: ${issues}`)
 }
 
 /**
@@ -831,7 +832,7 @@ function cleanupImages(args: { image?: Base64Image; images?: Base64Image[] }, op
 /** One result per frame sent, in the same order; anything else is a shape this code does not understand. */
 function cleanupResults(images: { base64: string }[], sent: number, operation: string): Buffer[] {
   if (images.length !== sent) {
-    throw new Error(`Invalid PixelLab response for ${operation}: sent ${sent} image(s), got ${images.length} back`)
+    throw new ProviderError("pixellab", `Invalid PixelLab response for ${operation}: sent ${sent} image(s), got ${images.length} back`)
   }
   return images.map((image) => Buffer.from(image.base64, "base64"))
 }
@@ -869,7 +870,7 @@ export function parseProFlashQuote(raw: unknown): ProFlashQuote {
   const total = pick("total", "total_generations", "generations")
   if (total !== null) return { image, rotations, total }
   if (image !== null || rotations !== null) return { image, rotations, total: (image ?? 0) + (rotations ?? 0) }
-  throw new Error(`GET /pro-flash/cost returned no price: ${JSON.stringify(raw).slice(0, 200)}`)
+  throw new ProviderError("pixellab", `GET /pro-flash/cost returned no price: ${JSON.stringify(raw).slice(0, 200)}`)
 }
 
 /**
@@ -994,15 +995,61 @@ function deleteSucceeded(body: unknown, what: string): unknown {
   return body
 }
 
-export class PixelLabClient {
-  private readonly http: RetryingFetch
+export interface PixelLabClientOptions {
+  /**
+   * API root, without a trailing slash. Defaults to `PIXELLAB_API_BASE` as
+   * the environment holds it when the client is constructed, then
+   * `https://api.pixellab.ai/v2`.
+   */
+  baseUrl?: string
+  /** A `fetch`-shaped function every request goes through; the global fetch by default. */
+  fetch?: typeof fetch
+  /** Retry policy (attempts, per-attempt timeout, backoff sleep) for every request. */
+  retry?: RetryOptions
+}
 
+export class PixelLabClient {
+  readonly baseUrl: string
+  private readonly http: RetryingFetch
+  /** Set on a view made by `withSignal`; every request carries it. */
+  private readonly signal?: AbortSignal
+
+  /**
+   * The second argument is either the per-attempt timeout in milliseconds
+   * (the original form) or the options object.
+   */
   constructor(
     private readonly apiKey: string,
-    timeoutMs = 120_000,
+    options: number | PixelLabClientOptions = {},
   ) {
-    if (!apiKey) throw new Error("PIXELLAB_API_KEY is required")
-    this.http = fetchWithRetry(undefined, { timeoutMs })
+    if (!apiKey) throw new UsageError("PIXELLAB_API_KEY is required")
+    const opts = typeof options === "number" ? { retry: { timeoutMs: options } } : options
+    this.baseUrl = (opts.baseUrl ?? process.env.PIXELLAB_API_BASE ?? PIXELLAB_DEFAULT_BASE_URL).replace(/\/+$/, "")
+    this.http = fetchWithRetry(opts.fetch, { timeoutMs: DEFAULT_TIMEOUT_MS, ...opts.retry })
+  }
+
+  /**
+   * The same client with every request cancelled by `signal`: an abort stops
+   * the request in flight, skips any retry, and rejects with the signal's
+   * reason. The original client is unchanged.
+   */
+  withSignal(signal: AbortSignal | undefined): this {
+    return withSignal(this, signal)
+  }
+
+  /**
+   * One HTTP exchange with this client's signal. A failure before a status
+   * arrives (refused connection, timeout, a body that broke off) becomes a
+   * `ProviderError` with the original as `cause`; the caller's own abort
+   * rejects with the signal's reason instead.
+   */
+  private async exchange<T>(label: string, url: string, init: RetryInit, read: (res: Response) => Promise<T>): Promise<{ res: Response; body: T }> {
+    try {
+      const res = await this.http(url, { ...init, ...(this.signal ? { signal: this.signal } : {}) })
+      return { res, body: await read(res) }
+    } catch (error) {
+      throw providerFailure("pixellab", label, error, this.signal)
+    }
   }
 
   /**
@@ -1017,7 +1064,8 @@ export class PixelLabClient {
   private async request<T>(path: string, init?: RetryInit): Promise<T> {
     assertNoDotSegments("PixelLab", path)
     const auth = this.apiKey.startsWith("Bearer ") ? this.apiKey : `Bearer ${this.apiKey}`
-    const res = await this.http(`${BASE}${path}`, {
+    const label = `${init?.method ?? "GET"} ${path}`
+    const { res, body: text } = await this.exchange(label, `${this.baseUrl}${path}`, {
       ...init,
       idempotent: init?.idempotent ?? (init?.method ?? "GET").toUpperCase() !== "POST",
       headers: {
@@ -1025,9 +1073,8 @@ export class PixelLabClient {
         "Content-Type": "application/json",
         ...(init?.headers ?? {}),
       },
-    })
+    }, (response) => response.text())
 
-    const text = await res.text()
     if (!res.ok) {
       // PixelLab's bare 500 for a skeleton-v3 loop on a character with no
       // stored 3D skeleton (a standard base); its MCP names the reason.
@@ -1038,11 +1085,7 @@ export class PixelLabClient {
       throw new PixelLabError(`${init?.method ?? "GET"} ${path} → ${res.status}${hint}${refusalReason(res.status, text)}`, res.status, text)
     }
     if (!text) return {} as T
-    try {
-      return JSON.parse(text) as T
-    } catch {
-      throw new Error(`${init?.method ?? "GET"} ${path} returned invalid JSON`)
-    }
+    return parseJsonBody("pixellab", `${label} returned invalid JSON`, text) as T
   }
 
   async balance(): Promise<Balance> {
@@ -3133,13 +3176,13 @@ export class PixelLabClient {
     const pathname = `/${kind}s/${encodeURIComponent(id)}/${format}${suffix}`
     assertNoDotSegments("PixelLab", pathname)
     const auth = this.apiKey.startsWith("Bearer ") ? this.apiKey : `Bearer ${this.apiKey}`
-    const res = await this.http(`${BASE}${pathname}`, { headers: { Authorization: auth } })
+    const { res, body } = await this.exchange(`GET ${pathname}`, `${this.baseUrl}${pathname}`, { headers: { Authorization: auth } }, async (response) =>
+      response.ok ? readCapped(response, MAX_DOWNLOAD_BYTES, `export ${pathname}`) : await response.text())
     if (!res.ok) {
-      const text = await res.text()
       const hint = res.status === 423 ? "; the asset or one of its animations is still generating, try again shortly" : ""
-      throw new PixelLabError(`GET ${pathname} → ${res.status}${hint}`, res.status, text)
+      throw new PixelLabError(`GET ${pathname} → ${res.status}${hint}`, res.status, String(body))
     }
-    return readCapped(res, MAX_DOWNLOAD_BYTES, `export ${pathname}`)
+    return body as Buffer
   }
 
   /**
@@ -3446,9 +3489,10 @@ export class PixelLabClient {
   async exportEquipment(characterId: string): Promise<Buffer> {
     const auth = this.apiKey.startsWith("Bearer ") ? this.apiKey : `Bearer ${this.apiKey}`
     const path = `/characters/${encodeURIComponent(characterId)}/equipment/export`
-    const res = await this.http(`${BASE}${path}`, { headers: { Authorization: auth } })
-    if (!res.ok) throw new PixelLabError(`GET ${path} → ${res.status}`, res.status, await res.text())
-    return readCapped(res, MAX_DOWNLOAD_BYTES, `GET ${path}`)
+    const { res, body } = await this.exchange(`GET ${path}`, `${this.baseUrl}${path}`, { headers: { Authorization: auth } }, async (response) =>
+      response.ok ? readCapped(response, MAX_DOWNLOAD_BYTES, `GET ${path}`) : await response.text())
+    if (!res.ok) throw new PixelLabError(`GET ${path} → ${res.status}`, res.status, String(body))
+    return body as Buffer
   }
 
   /** Irreversible: the character, its states are separate records, and its animations. Checks `success` like `deleteObject`. */
@@ -3466,16 +3510,17 @@ export class PixelLabClient {
 
   /** Storage URLs are public; no auth header, and sending one can break the CDN request. */
   async download(url: string): Promise<Buffer> {
-    const res = await this.http(url)
-    if (!res.ok) throw new PixelLabError(`download ${url} → ${res.status}`, res.status, "")
-    return readCapped(res, MAX_DOWNLOAD_BYTES, `download ${url}`)
+    const { res, body } = await this.exchange("download", url, {}, async (response) =>
+      response.ok ? readCapped(response, MAX_DOWNLOAD_BYTES, `download ${url}`) : null)
+    if (!res.ok || !body) throw new PixelLabError(`download ${url} → ${res.status}`, res.status, "")
+    return body
   }
 }
 
 export function clientFromEnv(): PixelLabClient {
   const key = process.env.PIXELLAB_API_KEY
   if (!key) {
-    throw new Error(
+    throw new UsageError(
       "PIXELLAB_API_KEY is not set.\n" +
         "Looked in the environment, and in .env.local / .env beside the manifest and in the current directory.",
     )

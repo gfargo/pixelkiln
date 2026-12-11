@@ -63,6 +63,20 @@ export interface PollContext {
   metadata?: ProviderMetadata
 }
 
+/**
+ * Per-call options for a provider's network entry points. Optional on every
+ * method that takes it, so an adapter written before it existed still
+ * satisfies `Provider`.
+ */
+export interface ProviderCallOptions {
+  /**
+   * Cancels the call. Requests in flight abort, no retry follows, and the
+   * promise rejects with `signal.reason` (an `AbortError` unless the caller
+   * gave another reason), never with a `ProviderError`.
+   */
+  signal?: AbortSignal
+}
+
 /** Provider-owned, JSON-serializable details needed by downstream exporters. */
 export type ProviderMetadata = Record<string, unknown>
 
@@ -384,9 +398,10 @@ export interface Provider {
     spec: ResolvedSpec,
     styleImages: ResolvedStyleImage[],
     context?: SubmitContext,
+    options?: ProviderCallOptions,
   ): Promise<ProviderSubmission>
 
-  poll(jobId: string, generator: Generator, context?: PollContext): Promise<JobState>
+  poll(jobId: string, generator: Generator, context?: PollContext, options?: ProviderCallOptions): Promise<JobState>
 
   /**
    * Promote one candidate from a review-status job to a standalone asset.
@@ -405,13 +420,13 @@ export interface Provider {
   ): Promise<CandidateSelection>
 
   /** Storage URLs are usually public; implementations should not send auth. */
-  download(url: string): Promise<Buffer>
+  download(url: string, options?: ProviderCallOptions): Promise<Buffer>
 
   /** Query an authoritative account balance when the service exposes one. */
-  balance?(): Promise<BalanceInfo>
+  balance?(options?: ProviderCallOptions): Promise<BalanceInfo>
 
   /** Read-only connectivity probe for providers without a balance endpoint. */
-  checkConnection?(): Promise<void>
+  checkConnection?(options?: ProviderCallOptions): Promise<void>
 
   /** Free-form labels on the remote asset. Absent if unsupported. */
   setTags?(objectId: string, tags: string[], generator?: Generator): Promise<void>

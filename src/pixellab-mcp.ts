@@ -11,6 +11,8 @@
  * whose `data:` lines carry the JSON-RPC message; both are read here.
  */
 import { PixelLabError } from "./client.ts"
+import { UsageError } from "./errors.ts"
+import { providerFailure, withSignal } from "./provider-transport.ts"
 import { fetchWithRetry, type RetryingFetch } from "./http.ts"
 
 export const PIXELLAB_MCP_URL = "https://api.pixellab.ai/mcp"
@@ -60,16 +62,23 @@ export class PixelLabMcpClient {
   private readonly busyRetries: number
   private readonly sleep: (ms: number) => Promise<void>
   private nextId = 1
+  /** Set on a view made by `withSignal`; every request carries it. */
+  private readonly signal?: AbortSignal
 
   constructor(
     private readonly apiKey: string,
     opts: { url?: string; timeoutMs?: number; fetch?: typeof fetch; busyRetries?: number; sleep?: (ms: number) => Promise<void> } = {},
   ) {
-    if (!apiKey) throw new Error("PIXELLAB_API_KEY is required")
+    if (!apiKey) throw new UsageError("PIXELLAB_API_KEY is required")
     this.url = opts.url ?? PIXELLAB_MCP_URL
     this.http = fetchWithRetry(opts.fetch, { timeoutMs: opts.timeoutMs ?? 180_000 })
     this.busyRetries = opts.busyRetries ?? 4
     this.sleep = opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
+  }
+
+  /** The same client with every request cancelled by `signal`; the original is unchanged. */
+  withSignal(signal: AbortSignal | undefined): this {
+    return withSignal(this, signal)
   }
 
   /**
@@ -79,6 +88,7 @@ export class PixelLabMcpClient {
    */
   async callTool(name: string, args: Record<string, unknown>): Promise<McpToolResult> {
     for (let attempt = 0; ; attempt++) {
+      this.signal?.throwIfAborted()
       const reply = await this.callOnce(name, args)
       if (!reply.isError) return { text: reply.text, images: reply.images }
       if (attempt < this.busyRetries && isBusyReply(reply.text)) {
@@ -92,17 +102,24 @@ export class PixelLabMcpClient {
   private async callOnce(name: string, args: Record<string, unknown>): Promise<McpToolResult & { isError: boolean }> {
     const auth = this.apiKey.startsWith("Bearer ") ? this.apiKey : `Bearer ${this.apiKey}`
     const id = this.nextId++
-    const res = await this.http(this.url, {
-      method: "POST",
-      headers: {
-        Authorization: auth,
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-        "MCP-Protocol-Version": PROTOCOL_VERSION,
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }),
-    })
-    const body = await res.text()
+    let res: Response
+    let body: string
+    try {
+      res = await this.http(this.url, {
+        method: "POST",
+        ...(this.signal ? { signal: this.signal } : {}),
+        headers: {
+          Authorization: auth,
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          "MCP-Protocol-Version": PROTOCOL_VERSION,
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } }),
+      })
+      body = await res.text()
+    } catch (error) {
+      throw providerFailure("pixellab", `MCP ${name}`, error, this.signal)
+    }
     if (!res.ok) throw new PixelLabError(`MCP ${name} → ${res.status}`, res.status, body)
     const message = parseMcpBody(body)
     const error = message.error as { code?: number; message?: string } | undefined
@@ -122,7 +139,7 @@ export class PixelLabMcpClient {
 export function mcpClientFromEnv(): PixelLabMcpClient {
   const key = process.env.PIXELLAB_API_KEY
   if (!key) {
-    throw new Error(
+    throw new UsageError(
       "PIXELLAB_API_KEY is not set.\n" +
         "Looked in the environment, and in .env.local / .env beside the manifest and in the current directory.",
     )

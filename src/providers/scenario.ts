@@ -5,7 +5,8 @@ import path from "node:path"
 import { MAX_DOWNLOAD_BYTES } from "../client.ts"
 import { sha256 } from "../hash.ts"
 import { fetchWithRetry, readCapped, type RetryInit, type RetryingFetch, type RetryOptions } from "../http.ts"
-import { ProviderError } from "../errors.ts"
+import { ProviderError, UsageError } from "../errors.ts"
+import { parseJsonBody, providerFailure, withSignal } from "../provider-transport.ts"
 import { MediaType } from "../media.ts"
 import { assertNoDotSegments } from "../url-path.ts"
 import type {
@@ -14,9 +15,11 @@ import type {
   JobState,
   PollContext,
   Provider,
+  ProviderCallOptions,
   ProviderMetadata,
   ProviderSubmission,
   RateLimit,
+  SubmitContext,
 } from "../provider.ts"
 import type { Generator, ResolvedSpec, ResolvedStyleImage, RevisionMode } from "../types.ts"
 
@@ -92,17 +95,39 @@ interface ScenarioAsset {
   outputIndex: number
 }
 
-class ScenarioClient {
-  private readonly request: RetryingFetch
+/** How to reach Scenario; everything is optional and nothing is read from the environment. */
+export interface ScenarioClientOptions {
+  /** Scenario API key. Calls that need it fail with a `UsageError` while it or the secret is missing. */
+  apiKey?: string
+  /** Scenario API secret, sent with the key as HTTP Basic auth. */
+  apiSecret?: string
+  /** API root, an absolute HTTP(S) URL; `https://api.cloud.scenario.com/v1` by default. */
+  baseUrl?: string
+  /** A `fetch`-shaped function every request goes through; the global fetch by default. */
+  fetch?: typeof fetch
+  /** Retry policy (attempts, per-attempt timeout, backoff sleep) for every request. */
+  retry?: RetryOptions
+}
 
-  constructor(
-    private readonly apiKey: string | undefined,
-    private readonly apiSecret: string | undefined,
-    private readonly baseUrl = DEFAULT_BASE_URL,
-    request?: typeof fetch,
-    retry?: RetryOptions,
-  ) {
-    this.request = fetchWithRetry(request, retry)
+/** Scenario REST client used by `ScenarioProvider`. */
+export class ScenarioClient {
+  readonly baseUrl: string
+  private readonly apiKey: string | undefined
+  private readonly apiSecret: string | undefined
+  private readonly request: RetryingFetch
+  /** Set on a view made by `withSignal`; every request carries it. */
+  private readonly signal?: AbortSignal
+
+  constructor(options: ScenarioClientOptions = {}) {
+    this.apiKey = options.apiKey
+    this.apiSecret = options.apiSecret
+    this.baseUrl = options.baseUrl == null ? DEFAULT_BASE_URL : scenarioBaseUrl(options.baseUrl, "Scenario baseUrl")
+    this.request = fetchWithRetry(options.fetch, options.retry)
+  }
+
+  /** The same client with every request cancelled by `signal`; the original is unchanged. */
+  withSignal(signal: AbortSignal | undefined): this {
+    return withSignal(this, signal)
   }
 
   async quote(modelId: string, body: Record<string, unknown>, projectId?: string): Promise<ScenarioQuote> {
@@ -147,7 +172,7 @@ class ScenarioClient {
     )
     const job = (response as { job?: unknown })?.job
     const jobId = readJobId(job)
-    if (!jobId) throw new Error("Scenario did not return an async job id")
+    if (!jobId) throw new ProviderError("scenario", "Scenario did not return an async job id")
     return jobId
   }
 
@@ -170,7 +195,7 @@ class ScenarioClient {
       { projectId },
     )
     const id = (response as { asset?: { id?: unknown } })?.asset?.id
-    if (typeof id !== "string" || !id) throw new Error("Scenario did not return an uploaded asset id")
+    if (typeof id !== "string" || !id) throw new ProviderError("scenario", "Scenario did not return an uploaded asset id")
     writeUploadCache(uploadCacheKey(this.baseUrl, projectId, digest), id)
     return id
   }
@@ -178,11 +203,11 @@ class ScenarioClient {
   async job(id: string, projectId?: string): Promise<ScenarioJob> {
     const response = await this.call(`/jobs/${encodeURIComponent(id)}`, {}, { projectId })
     const raw = (response as { job?: unknown })?.job
-    if (!raw || typeof raw !== "object") throw new Error("Scenario returned an invalid job")
+    if (!raw || typeof raw !== "object") throw new ProviderError("scenario", "Scenario returned an invalid job")
     const record = raw as Record<string, unknown>
     const jobId = readJobId(raw)
     if (!jobId || typeof record.status !== "string") {
-      throw new Error("Scenario returned an invalid job")
+      throw new ProviderError("scenario", "Scenario returned an invalid job")
     }
     return {
       jobId,
@@ -204,14 +229,14 @@ class ScenarioClient {
       { originalAssets: "true", projectId },
     )
     const raw = (response as { asset?: unknown })?.asset
-    if (!raw || typeof raw !== "object") throw new Error(`Scenario returned an invalid asset ${id}`)
+    if (!raw || typeof raw !== "object") throw new ProviderError("scenario", `Scenario returned an invalid asset ${id}`)
     const asset = raw as Record<string, unknown>
     const assetId = typeof asset.id === "string" && asset.id ? asset.id : id
     const url = typeof asset.url === "string" ? asset.url : ""
     const originalFileUrl = typeof asset.originalFileUrl === "string"
       ? asset.originalFileUrl
       : undefined
-    if (!originalFileUrl && !url) throw new Error(`Scenario asset ${assetId} has no download URL`)
+    if (!originalFileUrl && !url) throw new ProviderError("scenario", `Scenario asset ${assetId} has no download URL`)
     const metadata = isRecord(asset.metadata) ? asset.metadata : {}
     const rawOutputIndex = asset.outputIndex ?? metadata.outputIndex
     const outputIndex = Number.isInteger(rawOutputIndex) && Number(rawOutputIndex) >= 0
@@ -236,9 +261,16 @@ class ScenarioClient {
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       throw new Error("Scenario downloads must use HTTP or HTTPS")
     }
-    const response = await this.request(parsed)
-    if (!response.ok) throw new ProviderError("scenario", `Scenario download failed (${response.status})`, { status: response.status })
-    return readCapped(response, MAX_DOWNLOAD_BYTES, "Scenario download")
+    let response: Response
+    let bytes: Buffer | null
+    try {
+      response = await this.request(parsed, this.signal ? { signal: this.signal } : {})
+      bytes = response.ok ? await readCapped(response, MAX_DOWNLOAD_BYTES, "Scenario download") : null
+    } catch (error) {
+      throw providerFailure("scenario", "Scenario download", error, this.signal)
+    }
+    if (!bytes) throw new ProviderError("scenario", `Scenario download failed (${response.status})`, { status: response.status })
+    return bytes
   }
 
   /** A connectivity check should answer fast, so it does not retry. */
@@ -256,7 +288,7 @@ class ScenarioClient {
         !this.apiKey ? "SCENARIO_SDK_API_KEY" : null,
         !this.apiSecret ? "SCENARIO_SDK_API_SECRET" : null,
       ].filter(Boolean)
-      throw new Error(`${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not set`)
+      throw new UsageError(`${missing.join(" and ")} ${missing.length > 1 ? "are" : "is"} not set`)
     }
     assertNoDotSegments("Scenario", pathname)
     const url = new URL(`${this.baseUrl.replace(/\/$/, "")}${pathname}`)
@@ -264,23 +296,30 @@ class ScenarioClient {
       if (value != null) url.searchParams.set(key, value)
     }
     const auth = Buffer.from(`${this.apiKey}:${this.apiSecret}`).toString("base64")
-    const response = await this.request(url, {
-      ...init,
-      headers: {
-        Accept: "application/json",
-        Authorization: `Basic ${auth}`,
-        ...(init.body ? { "Content-Type": "application/json" } : {}),
-        ...init.headers,
-      },
-    })
-    const text = await response.text()
-    let value: unknown = null
+    let response: Response
+    let text: string
     try {
-      value = text ? JSON.parse(text) : null
-    } catch {
-      value = text
+      response = await this.request(url, {
+        ...init,
+        ...(this.signal ? { signal: this.signal } : {}),
+        headers: {
+          Accept: "application/json",
+          Authorization: `Basic ${auth}`,
+          ...(init.body ? { "Content-Type": "application/json" } : {}),
+          ...init.headers,
+        },
+      })
+      text = await response.text()
+    } catch (error) {
+      throw providerFailure("scenario", `Scenario request to ${pathname}`, error, this.signal)
     }
     if (!response.ok) {
+      let value: unknown = text
+      try {
+        value = text ? JSON.parse(text) : null
+      } catch {
+        // An error page that is not JSON is reported as its (redacted) text.
+      }
       const retry = response.headers.get("retry-after")
       const detail = redactScenarioError(value, [this.apiKey, this.apiSecret, auth])
       throw new ProviderError(
@@ -290,26 +329,40 @@ class ScenarioClient {
         { status: response.status },
       )
     }
-    return value
+    return parseJsonBody("scenario", `Scenario returned invalid JSON from ${pathname}`, text)
   }
 }
+
+/** `new ScenarioProvider(options)` takes the client's options. */
+export type ScenarioProviderOptions = ScenarioClientOptions
 
 /** Experimental Scenario still-image adapter with mandatory CU preflight. */
 export class ScenarioProvider implements Provider {
   readonly id = "scenario"
 
-  constructor(private readonly client: ScenarioClient) {}
+  private readonly client: ScenarioClient
+
+  /**
+   * Built from options (`{ apiKey, apiSecret, baseUrl, fetch, retry }`),
+   * from a client, or with neither for an offline provider. Only `fromEnv`
+   * and `forDownloads` read the `SCENARIO_*` variables.
+   */
+  constructor(clientOrOptions: ScenarioClient | ScenarioProviderOptions = {}) {
+    this.client = clientOrOptions instanceof ScenarioClient
+      ? clientOrOptions
+      : new ScenarioClient(clientOrOptions)
+  }
 
   static fromEnv(): ScenarioProvider {
-    return new ScenarioProvider(new ScenarioClient(
-      process.env.SCENARIO_SDK_API_KEY,
-      process.env.SCENARIO_SDK_API_SECRET,
-      scenarioBaseUrl(process.env.SCENARIO_API_BASE_URL ?? DEFAULT_BASE_URL),
-    ))
+    return new ScenarioProvider({
+      apiKey: process.env.SCENARIO_SDK_API_KEY,
+      apiSecret: process.env.SCENARIO_SDK_API_SECRET,
+      baseUrl: scenarioBaseUrl(process.env.SCENARIO_API_BASE_URL ?? DEFAULT_BASE_URL),
+    })
   }
 
   static forOffline(): ScenarioProvider {
-    return new ScenarioProvider(new ScenarioClient(undefined, undefined))
+    return new ScenarioProvider()
   }
 
   static forDownloads(): ScenarioProvider {
@@ -394,7 +447,13 @@ export class ScenarioProvider implements Provider {
     return { spacingMs: 1000, maxInFlight: 4 }
   }
 
-  async submit(spec: ResolvedSpec, styleImages: ResolvedStyleImage[]): Promise<ProviderSubmission> {
+  async submit(
+    spec: ResolvedSpec,
+    styleImages: ResolvedStyleImage[],
+    _context?: SubmitContext,
+    callOptions?: ProviderCallOptions,
+  ): Promise<ProviderSubmission> {
+    const client = this.scoped(callOptions)
     this.validate(spec, styleImages)
     const options = scenarioOptions(spec)
     // The edit's parent goes first, then any style references. Uploading is
@@ -404,16 +463,16 @@ export class ScenarioProvider implements Provider {
     if (spec.revision) references.push(readRevisionSource(spec))
     for (const image of styleImages) references.push({ base64: image.base64, format: image.format })
     const referenceAssetIds: string[] = []
-    for (const image of references) referenceAssetIds.push(await this.client.uploadImage(image, options.projectId))
+    for (const image of references) referenceAssetIds.push(await client.uploadImage(image, options.projectId))
     const body = requestBody(spec, options, referenceAssetIds)
-    const quote = await this.client.quote(options.modelId, body, options.projectId)
+    const quote = await client.quote(options.modelId, body, options.projectId)
     if (quote.total > options.maxComputeUnits + Number.EPSILON) {
       throw new Error(
         `Scenario quoted ${quote.total} compute-units, above maxComputeUnits ` +
           `${options.maxComputeUnits}; no paid request was sent`,
       )
     }
-    const apiJobId = await this.client.submit(options.modelId, body, options.projectId)
+    const apiJobId = await client.submit(options.modelId, body, options.projectId)
     return {
       jobId: jobRef(apiJobId, options.projectId),
       metadata: {
@@ -429,9 +488,10 @@ export class ScenarioProvider implements Provider {
     }
   }
 
-  async poll(jobReference: string, _generator: Generator, context?: PollContext): Promise<JobState> {
+  async poll(jobReference: string, _generator: Generator, context?: PollContext, callOptions?: ProviderCallOptions): Promise<JobState> {
+    const client = this.scoped(callOptions)
     const reference = parseJobRef(jobReference)
-    const job = await this.client.job(reference.jobId, reference.projectId)
+    const job = await client.job(reference.jobId, reference.projectId)
     const metadata = jobMetadata(job, context?.spec ? scenarioOptions(context.spec) : undefined)
     if (["pending", "queued", "warming-up", "in-progress", "finalizing", "processing"].includes(job.status)) {
       return {
@@ -449,7 +509,7 @@ export class ScenarioProvider implements Provider {
     if (!assetIds.length) return { status: "failed", error: "Scenario job returned no asset IDs" }
     let assets: ScenarioAsset[]
     try {
-      assets = await this.assets(assetIds, reference.projectId)
+      assets = await this.assets(assetIds, reference.projectId, client)
     } catch (error) {
       // An output the adapter cannot take (a JPEG from a model that does not
       // return PNG) will not change on the next poll, and the job is already
@@ -496,20 +556,27 @@ export class ScenarioProvider implements Provider {
     }
   }
 
-  async download(source: string): Promise<Buffer> {
-    if (!source.startsWith(`${SOURCE_PROTOCOL}//`)) return this.client.download(source)
+  async download(source: string, callOptions?: ProviderCallOptions): Promise<Buffer> {
+    const client = this.scoped(callOptions)
+    if (!source.startsWith(`${SOURCE_PROTOCOL}//`)) return client.download(source)
     const reference = parseAssetRef(source)
-    const asset = await this.client.asset(reference.assetId, reference.projectId)
+    const asset = await client.asset(reference.assetId, reference.projectId)
     assertPngAsset(asset)
-    return this.client.download(assetDownloadUrl(asset))
+    return client.download(assetDownloadUrl(asset))
   }
 
-  async checkConnection(): Promise<void> {
-    await this.client.checkConnection()
+  async checkConnection(callOptions?: ProviderCallOptions): Promise<void> {
+    await this.scoped(callOptions).checkConnection()
   }
 
-  private async assets(ids: string[], projectId?: string): Promise<ScenarioAsset[]> {
-    const assets = await Promise.all(ids.map((id) => this.client.asset(id, projectId)))
+  /** The client, cancelled by the caller's signal when one is given. */
+  private scoped(callOptions: ProviderCallOptions | undefined): ScenarioClient {
+    callOptions?.signal?.throwIfAborted()
+    return this.client.withSignal(callOptions?.signal)
+  }
+
+  private async assets(ids: string[], projectId?: string, client = this.client): Promise<ScenarioAsset[]> {
+    const assets = await Promise.all(ids.map((id) => client.asset(id, projectId)))
     const jobOrder = new Map(ids.map((id, index) => [id, index]))
     for (const asset of assets) assertPngAsset(asset)
     return assets.sort((left, right) =>
@@ -554,15 +621,15 @@ function scenarioOptions(spec: ResolvedSpec): ScenarioOptions {
   return spec.providerOptions as unknown as ScenarioOptions
 }
 
-function scenarioBaseUrl(value: string): string {
+function scenarioBaseUrl(value: string, label = "SCENARIO_API_BASE_URL"): string {
   let url: URL
   try {
     url = new URL(value)
   } catch {
-    throw new Error("SCENARIO_API_BASE_URL must be an absolute HTTP(S) URL")
+    throw new Error(`${label} must be an absolute HTTP(S) URL`)
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("SCENARIO_API_BASE_URL must use HTTP or HTTPS")
+    throw new Error(`${label} must use HTTP or HTTPS`)
   }
   return url.href.replace(/\/$/, "")
 }
@@ -741,7 +808,7 @@ function validProgress(progress: number | undefined): number | null {
 }
 
 function finiteNonnegative(value: unknown, message: string): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) throw new Error(message)
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) throw new ProviderError("scenario", message)
   return value
 }
 
@@ -753,7 +820,7 @@ function optionalFiniteNonnegative(value: unknown, message: string): number {
 function numericRecord(value: unknown): Record<string, number> {
   if (value == null) return {}
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Scenario returned invalid cost details")
+    throw new ProviderError("scenario", "Scenario returned invalid cost details")
   }
   const out: Record<string, number> = {}
   for (const [key, amount] of Object.entries(value)) {
