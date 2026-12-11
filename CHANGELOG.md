@@ -1,3 +1,16 @@
+## [0.152.1](https://github.com/gfargo/pixelkiln/compare/v0.152.0...v0.152.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **package:** leave the research notes out of the npm package ([341a67b](https://github.com/gfargo/pixelkiln/commit/341a67b2dad3247e4579776607be6c63c1da5a38))
+
+
+### Performance Improvements
+
+* **build:** share the library between the CLI and the ESM entry, drop source maps ([7733341](https://github.com/gfargo/pixelkiln/commit/773334156c7887574140a30519b943115436c87f))
+* **build:** ship the type declarations once ([8b463d7](https://github.com/gfargo/pixelkiln/commit/8b463d7bd3d2319588d43fbf522e5c0ebbe921dc))
+
 # [0.152.0](https://github.com/gfargo/pixelkiln/compare/v0.151.0...v0.152.0) (2026-12-05)
 
 
