@@ -1,3 +1,13 @@
+## [0.152.3](https://github.com/gfargo/pixelkiln/compare/v0.152.2...v0.152.3) (2026-12-11)
+
+
+### Bug Fixes
+
+* **gen:** let a later wave run without work for every budgeted provider ([8f42f83](https://github.com/gfargo/pixelkiln/commit/8f42f8310bed0ca624e2f677d65d5712b0301801))
+* **hash:** hash provider options with their keys sorted ([10526fa](https://github.com/gfargo/pixelkiln/commit/10526fa93b76b05ea4a7f9f2a5cad1760e412405))
+* **http:** never resend a paid request after it may have been accepted ([822ea51](https://github.com/gfargo/pixelkiln/commit/822ea516ca557bc49b9815455bd5919ecb70964c))
+* **salvage:** claim retired generations and re-check claims before purge ([81ecdbb](https://github.com/gfargo/pixelkiln/commit/81ecdbb10ad7f477f2ea03e132b679a3b09164c0))
+
 ## [0.152.2](https://github.com/gfargo/pixelkiln/compare/v0.152.1...v0.152.2) (2026-12-11)
 
 
