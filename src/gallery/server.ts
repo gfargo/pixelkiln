@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { createServer, type IncomingMessage, type Server } from "node:http"
 import { readFile } from "node:fs/promises"
 import { openExternal } from "../open.ts"
+import { MISDIRECTED, SESSION_HEADER, hostIsLoopback, mintSessionToken, sessionMatches, writeIsSameOrigin } from "../local-server.ts"
 import { galleryContentSecurityPolicy, renderGallery } from "./page.ts"
 import type { GalleryBuild, GalleryMedia } from "./snapshot.ts"
 import type { GalleryGenerateHandlers } from "./generate.ts"
@@ -16,11 +17,15 @@ import type { GallerySkeletonHandlers } from "./skeleton.ts"
  * routes that start a generation job and host its review sheet, and `editor`
  * adds the routes that install and serve the in-browser pixel editor.
  *
- * Every POST is guarded twice, because a page on localhost is reachable by
- * every other page in the browser: the request's Origin must be this server,
- * and it must carry the session token minted at startup, which only the
- * served page knows. A cross-origin page can neither read the token nor send
- * the custom header without a preflight this server refuses.
+ * Every request must name this server as 127.0.0.1 or localhost on its own
+ * port; any other Host is refused with 421, so a foreign hostname that
+ * resolves to loopback reaches nothing, the token-bearing page included.
+ * Every POST is guarded twice more, because a page on localhost is reachable
+ * by every other page in the browser: the request's Origin must be one of
+ * this server's loopback origins, and it must carry the session token minted
+ * at startup, which only the served page knows. A cross-origin page can
+ * neither read the token nor send the custom header without a preflight this
+ * server refuses.
  *
  * The snapshot is rebuilt on every page load and every `/api/gallery.json`
  * request, and the media allowlist is replaced with it, so the page's Refresh
@@ -111,7 +116,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
 
 export async function serveGallery(opts: GalleryServerOptions): Promise<GalleryServer> {
   const log = opts.onProgress ?? (() => {})
-  const session = opts.edit || opts.generate || opts.editor || opts.skeleton || opts.price ? randomBytes(16).toString("hex") : null
+  const session = opts.edit || opts.generate || opts.editor || opts.skeleton || opts.price ? mintSessionToken() : null
   let media: ReadonlyMap<string, GalleryMedia> = new Map()
   let loading: Promise<GalleryBuild> | null = null
   /** Local files each open review sheet may load, keyed by job. */
@@ -138,6 +143,7 @@ export async function serveGallery(opts: GalleryServerOptions): Promise<GalleryS
       res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" })
       res.end(message)
     }
+    if (!hostIsLoopback(req)) return fail(MISDIRECTED.status, MISDIRECTED.message)
     const json = (status: number, value: unknown) => {
       res.writeHead(status, {
         "Content-Type": "application/json; charset=utf-8",
@@ -148,12 +154,11 @@ export async function serveGallery(opts: GalleryServerOptions): Promise<GalleryS
     }
     /** Same-origin, session-bearing JSON, or nothing. */
     const guardedBody = async (what: string): Promise<unknown | undefined> => {
-      const expectedOrigin = req.headers.host ? `http://${req.headers.host}` : null
-      if (!req.headers.origin || req.headers.origin !== expectedOrigin) {
+      if (!writeIsSameOrigin(req)) {
         fail(403, `cross-origin ${what} are not allowed`)
         return undefined
       }
-      if (req.headers["x-pixelkiln-session"] !== session) {
+      if (!session || !sessionMatches(req, session)) {
         fail(403, "missing or stale gallery session")
         return undefined
       }
@@ -250,7 +255,7 @@ export async function serveGallery(opts: GalleryServerOptions): Promise<GalleryS
           const review = await opts.generate.review(jobId!, {
             routePrefix,
             applyUrl: `${routePrefix}/apply`,
-            applyHeaders: { "X-Pixelkiln-Session": session! },
+            applyHeaders: { [SESSION_HEADER]: session! },
             embedded: true,
           })
           if (!review) return fail(404, "nothing is waiting for review on this job")
@@ -262,7 +267,7 @@ export async function serveGallery(opts: GalleryServerOptions): Promise<GalleryS
           })
           res.end(review.html({
             applyUrl: `${routePrefix}/apply`,
-            applyHeaders: { "X-Pixelkiln-Session": session! },
+            applyHeaders: { [SESSION_HEADER]: session! },
             embedded: true,
           }))
         } catch (err) {

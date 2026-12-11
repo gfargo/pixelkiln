@@ -57,10 +57,10 @@ export async function runSalvage(
   opts: { port?: number; open?: boolean; onProgress?: (msg: string) => void } = {},
 ): Promise<SalvageResult> {
   const log = opts.onProgress ?? (() => {})
-  const html = renderSalvageSheet(orphans, {
+  const sheetContext = {
     styleId: ctx.styleId,
     importDir: path.relative(process.cwd(), ctx.importDir) || ".",
-  })
+  }
   const byId = new Map(orphans.map((o) => [o.id, o]))
   const existingTags = new Map(orphans.map((o) => [o.id, o.tags]))
   const characterMembers = new Map(
@@ -68,7 +68,8 @@ export async function runSalvage(
   )
 
   return serveReviewPage<SalvageResult>({
-    html,
+    html: ({ session, sessionHeader }) =>
+      renderSalvageSheet(orphans, sheetContext, { applyHeaders: { [sessionHeader]: session } }),
     port: opts.port,
     open: opts.open,
     onProgress: log,

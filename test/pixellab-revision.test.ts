@@ -14,6 +14,7 @@ import { runPicker } from "../src/pick/server.ts"
 import { encodeRgbaPng } from "../src/png.ts"
 import { SKELETON_LABELS } from "../src/skeleton.ts"
 import type { Lock } from "../src/types.ts"
+import { pageHeaders } from "./fixtures/review-client.ts"
 
 function png(shade = 20, width = 32, height = 32): Buffer {
   return encodeRgbaPng(width, height, Buffer.alloc(width * height * 4, shade))
@@ -995,7 +996,7 @@ describe("PixelLab provider: animate-skeleton", () => {
 
     const applied = await localFetch(`${url}apply`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: pageHeaders(url, page),
       body: JSON.stringify({ selections: [{ key: "base/revised", index: 0 }] }),
     })
     expect(applied.ok).toBe(true)

@@ -11,6 +11,11 @@ export interface SalvageSheetContext {
   importDir: string
 }
 
+export interface SalvageSheetOptions {
+  /** Extra headers on the apply request, e.g. the review server's session token. */
+  applyHeaders?: Record<string, string>
+}
+
 /**
  * Triage sheet for unclaimed account objects.
  *
@@ -25,7 +30,8 @@ export interface SalvageSheetContext {
  * tell them apart short of squinting at which images loaded. The tab title
  * and header now name the style the page is actually scoped to.
  */
-export function renderSalvageSheet(orphans: Orphan[], ctx?: SalvageSheetContext): string {
+export function renderSalvageSheet(orphans: Orphan[], ctx?: SalvageSheetContext, options: SalvageSheetOptions = {}): string {
+  const headers = JSON.stringify({ "Content-Type": "application/json", ...options.applyHeaders }).replace(/<\//g, "<\\/")
   const safe = orphans.map((o) => ({ ...o, prompt: escapeHtml(o.prompt), ...(o.note ? { note: escapeHtml(o.note) } : {}) }))
   const data = JSON.stringify(safe).replace(/<\//g, "<\\/")
   const styleId = ctx ? escapeHtml(ctx.styleId) : null
@@ -106,6 +112,7 @@ export function renderSalvageSheet(orphans: Orphan[], ctx?: SalvageSheetContext)
 </footer>
 <script>
 const ITEMS = ${data};
+const APPLY_HEADERS = ${headers};
 const picks = new Map();
 const grid = document.getElementById('grid');
 let hovered = null;
@@ -169,7 +176,7 @@ document.getElementById('submit').onclick = async () => {
   const decisions = [...picks.entries()].map(([i, action]) => ({ id: ITEMS[i].id, action }));
   try {
     const res = await fetch('/apply', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: APPLY_HEADERS,
       body: JSON.stringify({ decisions }),
     });
     if (!res.ok) throw new Error(await res.text());

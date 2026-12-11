@@ -133,7 +133,10 @@ for every project a workspace catalog registers, namespacing item ids as
 `serveGallery({ load })` runs the localhost server; `load` is called again for
 every page load and `/api/gallery.json` request, and `media` is the exact
 allowlist of files the server will read. Output URLs inside the snapshot are
-only meaningful while that server runs.
+only meaningful while that server runs. The server answers only to
+`127.0.0.1:<port>` and `localhost:<port>` (other Host headers get 421), and a
+write must carry one of those origins and the `X-Pixelkiln-Session` header set
+to `server.session`.
 
 Passing `edit: createGalleryEditHandler({ manifestFor, reload, loadProject })`
 adds the one write route behind `pixelkiln gallery --edit`, which also carries

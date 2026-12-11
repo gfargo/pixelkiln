@@ -47,6 +47,14 @@ lockfile should not be committed. `npm run test:security` checks every tracked
 JSON file for credential-bearing URLs and reports only the file and JSON path,
 never the sensitive value.
 
+The local servers (`pick`, `salvage`, and `gallery`) bind to 127.0.0.1 and
+answer only to `127.0.0.1` or `localhost` on the port they listen on; any other
+Host header is refused before a route runs. Every state-changing request must
+carry one of those origins (or, with no Origin, be marked same-origin by the
+browser) and the per-run session token embedded in the served page. A report
+that another site can read a local page, learn its token, or make one of these
+servers act is security relevant.
+
 The in-browser editor is fetched from a PixelKiln GitHub release and verified
 file by file against SHA-256 hashes pinned inside the package before anything
 is served; `PIXELKILN_EDITOR_URL` changes where the bytes come from but not

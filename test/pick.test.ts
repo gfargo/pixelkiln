@@ -12,6 +12,7 @@ import { fetchAssets } from "../src/pipeline/fetch.ts"
 import { encodeRgbaPng } from "../src/png.ts"
 import { lockKey, type Lock } from "../src/types.ts"
 import type { JobState } from "../src/provider.ts"
+import { reviewHeaders } from "./fixtures/review-client.ts"
 
 let dir: string
 let lockPath: string
@@ -98,7 +99,7 @@ describe("runPicker", () => {
     expect(lock.entries[key]!.status).toBe("review")
     await fetch(url + "apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await reviewHeaders(url),
       body: JSON.stringify({ selections: [{ key, index: 1 }] }),
     })
     expect(await picked).toEqual({ selected: 1, skipped: 0 })
@@ -143,7 +144,7 @@ describe("runPicker", () => {
     expect(readyKeys).toEqual([key])
     const res = await fetch(url + "apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await reviewHeaders(url),
       body: JSON.stringify({ selections: [{ key, index: 2 }] }),
     })
     expect(res.ok).toBe(true)
@@ -207,7 +208,8 @@ describe("runPicker", () => {
     expect(served.status).toBe(200)
     expect(Buffer.from(await served.arrayBuffer()).equals(oldBytes)).toBe(true)
     await fetch(url + "apply", {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST",
+      headers: await reviewHeaders(url),
       body: JSON.stringify({ selections: [{ key, index: 0 }] }),
     })
     expect(await picked).toEqual({ selected: 1, skipped: 0 })
@@ -247,7 +249,7 @@ describe("runPicker", () => {
 
     await fetch(url + "apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await reviewHeaders(url),
       body: JSON.stringify({ selections: [{ key, index: 0 }] }),
     })
     expect(await picked).toEqual({ selected: 1, skipped: 0 })
@@ -280,7 +282,7 @@ describe("runPicker", () => {
     await vi.waitFor(() => expect(url).not.toBe(""))
     await fetch(url + "apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await reviewHeaders(url),
       body: JSON.stringify({ selections: [{ key, index: 99 }] }),
     })
 
@@ -298,18 +300,19 @@ describe("runPicker", () => {
     })
     await vi.waitFor(() => expect(url).not.toBe(""))
 
-    const nonJson = await fetch(url + "apply", { method: "POST", body: "{}" })
+    const { "Content-Type": _json, ...pageHeaders } = await reviewHeaders(url)
+    const nonJson = await fetch(url + "apply", { method: "POST", headers: pageHeaders, body: "{}" })
     expect(nonJson.status).toBe(415)
     const crossOrigin = await fetch(url + "apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Origin: "https://example.test" },
+      headers: { ...(await reviewHeaders(url)), Origin: "https://example.test" },
       body: "{}",
     })
     expect(crossOrigin.status).toBe(403)
 
     await fetch(url + "apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await reviewHeaders(url),
       body: JSON.stringify({ selections: [{ key, index: 0 }] }),
     })
     await picked
@@ -352,7 +355,7 @@ describe("runPicker", () => {
 
     await fetch(url + "apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await reviewHeaders(url),
       body: JSON.stringify({ selections: [{ key: lockKey("base", "anvil"), index: 0 }] }),
     })
     await picked

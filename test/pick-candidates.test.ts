@@ -20,6 +20,7 @@ import {
 import { sha256 } from "../src/hash.ts"
 import { lockKey, type Lock } from "../src/types.ts"
 import type { JobState } from "../src/provider.ts"
+import { reviewHeaders } from "./fixtures/review-client.ts"
 
 let dir: string
 let lockPath: string
@@ -103,7 +104,7 @@ describe("candidate cache", () => {
 
     const res = await fetch(url + "apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await reviewHeaders(url),
       body: JSON.stringify({ selections: [{ key, index: 1 }] }),
     })
     expect(res.ok).toBe(true)

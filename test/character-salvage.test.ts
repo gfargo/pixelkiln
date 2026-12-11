@@ -22,6 +22,7 @@ import type { RemoteCharacterDetail } from "../src/provider.ts"
 import { FakeProvider } from "../src/providers/fake.ts"
 import { registerProvider } from "../src/providers/registry.ts"
 import type { Lock, Manifest, Style } from "../src/types.ts"
+import { reviewHeaders } from "./fixtures/review-client.ts"
 
 let dir: string
 let provider: FakeProvider
@@ -222,7 +223,7 @@ describe("salvaging a character end to end", () => {
     await vi.waitFor(() => expect(url).not.toBe(""))
     const res = await fetch(url + "apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await reviewHeaders(url),
       body: JSON.stringify({ decisions: [{ id: "char-knight", action: "import" }] }),
     })
     expect(res.ok).toBe(true)

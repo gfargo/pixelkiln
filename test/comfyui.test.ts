@@ -16,6 +16,7 @@ import { runPicker } from "../src/pick/server.ts"
 import { decodePng, encodeRgbaPng } from "../src/png.ts"
 import { FAKE_PNG } from "../src/providers/fake.ts"
 import { lockKey, type Lock } from "../src/types.ts"
+import { pageHeaders } from "./fixtures/review-client.ts"
 
 let dir: string
 let oldBaseUrl: string | undefined
@@ -819,7 +820,7 @@ describe("ComfyUI provider", () => {
     expect(html).toContain("Accept ordered frame set")
     const accepted = await nativeFetch(`${reviewUrl}apply`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: pageHeaders(reviewUrl, html),
       body: JSON.stringify({ selections: [{ key: "motion/dancer", index: 0 }] }),
     })
     expect(accepted.ok).toBe(true)
