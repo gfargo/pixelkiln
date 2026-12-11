@@ -45,7 +45,7 @@ import {
   type Style,
   type StyleInput,
 } from "./types.ts"
-import { sha256, sha256File, specHash } from "./hash.ts"
+import { assignSpecHash, sha256, sha256File } from "./hash.ts"
 import { imageMetadata, MediaType } from "./media.ts"
 import { expandAssetFilter, expandLoopDirections } from "./loop-directions.ts"
 import { expectedOutputPath, memberPath } from "./outputs.ts"
@@ -1166,7 +1166,7 @@ export async function resolveSpecs(
           source,
         }
         resolved.prompt = ""
-        resolved.specHash = specHash(resolved, styleImageHashes, providerOptionIdentity, providerInputIdentities.get(assetId))
+        assignSpecHash(resolved, styleImageHashes, providerOptionIdentity, providerInputIdentities.get(assetId))
         resolved.cost = 0
         resolved.candidates = 1
         finalized.add(assetId)
@@ -1182,7 +1182,7 @@ export async function resolveSpecs(
         }
         resolved.external = { builder: asset.external.builder, inputs }
         resolved.prompt = ""
-        resolved.specHash = specHash(resolved, styleImageHashes, providerOptionIdentity, providerInputIdentities.get(assetId))
+        assignSpecHash(resolved, styleImageHashes, providerOptionIdentity, providerInputIdentities.get(assetId))
         resolved.cost = 0
         resolved.candidates = 1
         finalized.add(assetId)
@@ -1237,7 +1237,7 @@ export async function resolveSpecs(
         resolved.height = sourceSpec.height
         resolved.size = sourceSpec.size
         resolved.prompt = ""
-        resolved.specHash = specHash(resolved, styleImageHashes, providerOptionIdentity, providerInputIdentities.get(assetId))
+        assignSpecHash(resolved, styleImageHashes, providerOptionIdentity, providerInputIdentities.get(assetId))
         resolved.cost = 0
         resolved.costUnit = sourceSpec.costUnit
         resolved.candidates = 1
@@ -1818,7 +1818,7 @@ export async function resolveSpecs(
         if (Object.keys(references).length) resolved.terrainReferences = references
       }
       if (asset.scene) resolved.scene = await resolveMapScene(root, styleId, assetId, resolved.generator, asset.scene, activeProvider)
-      resolved.specHash = specHash(
+      assignSpecHash(
         resolved,
         styleImageHashes,
         providerOptionIdentity,

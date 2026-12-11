@@ -8,6 +8,7 @@ import { inspectExternal } from "./external.ts"
 import { inspectLayerFit } from "./layer-fit.ts"
 import { anchorRecord } from "./layer-anchor.ts"
 import { currentEntryOutputPath } from "../outputs.ts"
+import { adoptCurrentSpecHashes } from "../lock.ts"
 import { lockKey, type Lock, type LockEntry, type LockTerrainSettings, type ResolvedSpec } from "../types.ts"
 import type { CostUnit } from "../provider.ts"
 import { inspectQualityProfile, type QualityProfileInspection } from "./quality-profile.ts"
@@ -200,6 +201,11 @@ export async function buildPlan(
   opts: { force?: boolean } = {},
 ): Promise<Plan> {
   const items: PlanItem[] = []
+  // An entry under a spec's pre-sorting hash describes the same request;
+  // move it to the current hash so neither this plan nor anything after it
+  // reads it as stale. `openProject` does this on load; a caller that built
+  // its own lock and specs gets it here.
+  adoptCurrentSpecHashes(lock, specs)
 
   for (const spec of specs) {
     const key = lockKey(spec.styleId, spec.assetId)

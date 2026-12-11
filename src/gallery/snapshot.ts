@@ -3,7 +3,7 @@ import { sha256, sha256File } from "../hash.ts"
 import { existsSync } from "node:fs"
 import { readFile, stat } from "node:fs/promises"
 import path from "node:path"
-import { loadLock, spendByUnit } from "../lock.ts"
+import { adoptCurrentSpecHashes, loadLock, spendByUnit } from "../lock.ts"
 import { assetInStyle, loadManifest, resolveSpecs, type LoadedManifest } from "../manifest.ts"
 import { cacheFileName, MediaType, mediaTypeFromExtension } from "../media.ts"
 import { currentEntryOutputPath, frameSetFps, normalizeLockOutputPaths, portableOutputPath, resolveOutputPath, sourceIsStem, sourceOutputPath } from "../outputs.ts"
@@ -1071,6 +1071,7 @@ export async function buildWorkspaceGallerySnapshot(
       if (!excluded) {
         const specs = await resolveSpecs(loaded, { styles: styleFilter, assets: assetFilter })
         normalizeLockOutputPaths(lock, specs)
+        adoptCurrentSpecHashes(lock, specs)
         const build = await buildGallerySnapshot({
           loaded,
           specs,

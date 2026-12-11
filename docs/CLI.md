@@ -139,7 +139,11 @@ The spec hash covers what would change the generated image: provider and its
 options, generator, prompt, size, view, outline, shading, detail, seed,
 palette, style traits and style-image hashes, and the generator-specific
 settings. The output path, `source`, and `tags` do not feed it, so moving or
-retagging a file never makes it stale. From code, `specHash` and
+retagging a file never makes it stale. Provider options and inputs are hashed
+with their keys sorted, so reordering a style's `providerOptions` changes
+nothing either. Lockfiles from earlier releases recorded those keys in the
+order they were typed; such an entry still reads as current, and its hash is
+rewritten to the sorted form the next time the lockfile is saved. From code, `specHash` and
 `resolveSpecs` are exported from the package entry point; prefer this command
 to reaching into internals.
 

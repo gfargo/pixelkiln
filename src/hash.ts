@@ -23,6 +23,25 @@ export async function sha256File(path: string): Promise<string> {
 }
 
 /**
+ * The same value with every plain object's keys in sorted order, so key order
+ * a person happened to write never reaches a hash. Everything else is left
+ * for `JSON.stringify` to treat exactly as before (undefined dropped, arrays
+ * kept in order), which is why this is not artifacts.ts's stricter
+ * `canonical`: that one rejects values a manifest's options may hold.
+ */
+export function sortKeysDeep(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeysDeep)
+  if (value === null || typeof value !== "object") return value
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return value
+  const sorted: Record<string, unknown> = {}
+  for (const key of Object.keys(value).sort()) sorted[key] = sortKeysDeep((value as Record<string, unknown>)[key])
+  return sorted
+}
+
+type SpecHashInput = Omit<ResolvedSpec, "specHash" | "legacySpecHash" | "root" | "outFile" | "quality" | "source" | "tags" | "remoteId">
+
+/**
  * Identity of a spec: everything that would change the generated image.
  * Project root, `outFile`, committed `source`, and `tags` are deliberately excluded;
  * moving a checkout, renaming the destination, swapping the committed art a
@@ -36,14 +55,62 @@ export async function sha256File(path: string): Promise<string> {
  * unconditionally did exactly that once already.
  */
 export function specHash(
-  spec: Omit<ResolvedSpec, "specHash" | "root" | "outFile" | "quality" | "source" | "tags" | "remoteId">,
+  spec: SpecHashInput,
   styleImageHashes: string[],
   providerOptionIdentity: unknown = spec.providerOptions,
   providerInputIdentity: unknown = spec.providerInputs ?? {},
 ): string {
+  return hashSpec(spec, styleImageHashes, providerOptionIdentity, providerInputIdentity, false)
+}
+
+/**
+ * The hash this spec had before provider options and inputs were hashed in
+ * key-sorted form, or undefined when the two agree (options already written
+ * in sorted order, or none at all). A lock entry recorded under it is
+ * current, not stale: the request it describes has not changed. A spec whose
+ * hash embeds another spec's (an equipped item, its loop) uses that spec's
+ * legacy hash too.
+ */
+export function legacySpecHash(
+  spec: SpecHashInput,
+  styleImageHashes: string[],
+  providerOptionIdentity: unknown = spec.providerOptions,
+  providerInputIdentity: unknown = spec.providerInputs ?? {},
+): string | undefined {
+  const current = hashSpec(spec, styleImageHashes, providerOptionIdentity, providerInputIdentity, false)
+  const legacy = hashSpec(spec, styleImageHashes, providerOptionIdentity, providerInputIdentity, true)
+  return legacy === current ? undefined : legacy
+}
+
+/** Sets a resolved spec's `specHash`, and its `legacySpecHash` only when that differs. */
+export function assignSpecHash(
+  spec: SpecHashInput & { specHash?: string; legacySpecHash?: string },
+  styleImageHashes: string[],
+  providerOptionIdentity: unknown = spec.providerOptions,
+  providerInputIdentity: unknown = spec.providerInputs ?? {},
+): void {
+  spec.specHash = hashSpec(spec, styleImageHashes, providerOptionIdentity, providerInputIdentity, false)
+  const legacy = hashSpec(spec, styleImageHashes, providerOptionIdentity, providerInputIdentity, true)
+  if (legacy === spec.specHash) delete spec.legacySpecHash
+  else spec.legacySpecHash = legacy
+}
+
+function hashSpec(
+  spec: SpecHashInput,
+  styleImageHashes: string[],
+  providerOptionIdentity: unknown,
+  providerInputIdentity: unknown,
+  legacy: boolean,
+): string {
   // An effect is rendered from its vfx block alone: the prompt is a label,
   // and the size, view, and style knobs never reach the workbench.
   const effect = Boolean(spec.vfx)
+  // Key order in a style's providerOptions or an asset's providerInputs is
+  // how someone typed them, not what is generated, so it is hashed sorted.
+  // `legacy` reproduces the unsorted hash older lockfiles recorded.
+  const identity = (value: unknown) => (legacy ? value : sortKeysDeep(value))
+  const embedded = (other: { specHash: string; legacySpecHash?: string } | undefined) =>
+    legacy ? other?.legacySpecHash ?? other?.specHash : other?.specHash
   return sha256(
     JSON.stringify({
       // Preserve every existing PixelLab hash while making a provider switch
@@ -52,12 +119,12 @@ export function specHash(
       providerOptions:
         providerOptionIdentity &&
         (typeof providerOptionIdentity !== "object" || Object.keys(providerOptionIdentity).length > 0)
-          ? providerOptionIdentity
+          ? identity(providerOptionIdentity)
           : undefined,
       providerInputs:
         providerInputIdentity &&
         (typeof providerInputIdentity !== "object" || Object.keys(providerInputIdentity).length > 0)
-          ? providerInputIdentity
+          ? identity(providerInputIdentity)
           : undefined,
       generator: spec.generator,
       prompt: effect ? undefined : spec.prompt,
@@ -246,9 +313,9 @@ export function specHash(
                   slot: spec.character.equipment.slot,
                   taken: spec.character.equipment.taken,
                   item: spec.character.equipment.item
-                    ? { of: spec.character.equipment.item.assetId, spec: spec.character.equipment.item.spec.specHash }
+                    ? { of: spec.character.equipment.item.assetId, spec: embedded(spec.character.equipment.item.spec) }
                     : undefined,
-                  loop: spec.character.equipment.item ? spec.character.parentSpec?.specHash : undefined,
+                  loop: spec.character.equipment.item ? embedded(spec.character.parentSpec) : undefined,
                 }
               : undefined,
             outfit: spec.character.outfit

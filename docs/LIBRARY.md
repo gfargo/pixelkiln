@@ -517,7 +517,11 @@ Custom providers may implement `resolveInputs(inputs, context)` when assets can
 supply provider-owned values. Return `inputs` for runtime validation/submission
 and an optional JSON-safe `identity` for `specHash`. The identity must include
 every byte or scalar that can change provider output and must exclude
-machine-local paths or credentials. Providers that omit the hook fail closed
+machine-local paths or credentials. Its object keys are hashed in sorted
+order, so key order is not identity. A spec whose hash moved when that
+sorting was introduced carries the old one as `legacySpecHash`; `buildPlan`
+and `openProject` move a lock entry recorded under it to `specHash`
+(`adoptCurrentSpecHashes`), and the next `saveLock` writes the new hash. Providers that omit the hook fail closed
 when an asset declares non-empty `providerInputs`.
 
 `Provider.submit` receives an optional third `SubmitContext` argument. A custom
