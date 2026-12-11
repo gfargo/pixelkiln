@@ -200,7 +200,10 @@ lock serializes separate processes. In-process saves queue per path, and
 field-level dirty patches merge separate snapshots so updates to different
 assets, or to different fields of one asset, do not silently lose the earlier
 write.
-Stale advisory locks are recoverable after their safety window.
+Stale advisory locks are recoverable after their safety window. A waiter that
+finds one renames it to a name of its own before removing it, so when two
+processes judge the same lock stale only one removes it, and neither can remove
+a live lock the other has just taken.
 
 ## Derived artifact transactions
 
@@ -217,8 +220,10 @@ Refine, pack, mount, and export use a separate managed bundle writer:
 9. Remove backups, stages, journal, and marker.
 
 Before the marker, recovery restores the old complete set. After the marker,
-recovery keeps the new complete set and finishes cleanup. Journal paths are
-validated against current destinations and reserved same-directory temp names.
+recovery keeps the new complete set and finishes cleanup, which removes only
+reserved same-directory temp names, so the next write may name different
+members. A rollback may only touch destinations that the current write or a
+fingerprint-valid companion of the bundle (previous or interrupted) claims.
 See [derived artifacts](./ARTIFACTS.md).
 
 ## Caches

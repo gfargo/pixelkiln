@@ -370,9 +370,12 @@ primitive for callers with their own ownership policy.
 
 Managed writes also keep a short-lived transaction journal beside the companion.
 The next invocation rolls back an interrupted pre-commit promotion or completes
-post-commit cleanup before checking ownership. Journal recovery is restricted to
-the current bundle's exact destinations and same-directory PixelKiln temp names;
-an unsafe journal or live concurrent writer is refused.
+post-commit cleanup before checking ownership. Post-commit cleanup removes only
+same-directory PixelKiln temp names, so it succeeds even when the next write
+names fewer or different members. A rollback only touches destinations claimed
+by the current write or by a fingerprint-valid companion of the bundle; an
+unsafe journal or live concurrent writer is refused, `force` included, and the
+error names `<companion>.transaction`.
 
 ## Export generated tiles
 

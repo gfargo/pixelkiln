@@ -665,6 +665,59 @@ describe("styles as namespaces", () => {
       /Output collision/,
     )
   })
+
+  it("rejects outputs that differ only in case, naming both assets", async () => {
+    const manifest = {
+      name: "test",
+      styles: { base: { outDir: "out" } },
+      assets: {
+        Hero: { prompt: "a" },
+        hero: { prompt: "b" },
+      },
+    }
+    await writeFile(path.join(dir, "m.json"), JSON.stringify(manifest))
+    await expect(resolveSpecs(await loadManifest(path.join(dir, "m.json")))).rejects.toMatchObject({
+      code: "project",
+      message: expect.stringMatching(/Output collision: base\/Hero and base\/hero .*differ only in case/),
+    })
+  })
+
+  it("rejects an asset whose file is a member of another asset's set", async () => {
+    const manifest = {
+      name: "test",
+      styles: {
+        cast: { generator: "character", outDir: "art", view: "side", size: 64 },
+        props: { generator: "map", outDir: "art" },
+      },
+      assets: {
+        knight: { prompt: "a knight", styles: ["cast"] },
+        "knight-south": { prompt: "a road sign", styles: ["props"] },
+      },
+    }
+    await writeFile(path.join(dir, "m.json"), JSON.stringify(manifest))
+    await expect(resolveSpecs(await loadManifest(path.join(dir, "m.json")))).rejects.toMatchObject({
+      code: "project",
+      message: expect.stringMatching(/Output collision: cast\/knight and props\/knight-south both resolve to .*knight-south\.png/),
+    })
+  })
+
+  it("still allows an asset named like a direction the set does not have", async () => {
+    const manifest = {
+      name: "test",
+      styles: {
+        cast: { generator: "character", outDir: "art", view: "side", size: 64, directions: 4 },
+        props: { generator: "map", outDir: "art" },
+      },
+      assets: {
+        knight: { prompt: "a knight", styles: ["cast"] },
+        "knight-south-east": { prompt: "a road sign", styles: ["props"] },
+        "knight-shield": { prompt: "a shield", styles: ["props"] },
+      },
+    }
+    await writeFile(path.join(dir, "m.json"), JSON.stringify(manifest))
+    const specs = await resolveSpecs(await loadManifest(path.join(dir, "m.json")))
+    expect(specs.map((spec) => spec.assetId).sort()).toEqual(["knight", "knight-shield", "knight-south-east"])
+  })
 })
 
 describe("lockfile", () => {

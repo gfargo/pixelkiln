@@ -1,7 +1,8 @@
-import { readFile, writeFile, rename, mkdir, rmdir, rm, stat } from "node:fs/promises"
+import { readFile, writeFile, rename, mkdir, rm } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import path from "node:path"
 import { ProjectError } from "./errors.ts"
+import { acquireFileLock } from "./file-lock.ts"
 import { lockKey, parseLock, type Lock, type LockEntry, type ResolvedSpec } from "./types.ts"
 import type { CostUnit } from "./provider.ts"
 
@@ -207,38 +208,6 @@ export function remove(lock: Lock, key: string): boolean {
   }
   deletes.add(key)
   return true
-}
-
-const FILE_LOCK_TIMEOUT_MS = 10_000
-const STALE_FILE_LOCK_MS = 2 * 60 * 1000
-
-async function acquireFileLock(file: string): Promise<() => Promise<void>> {
-  const lockDir = `${file}.lock`
-  const deadline = Date.now() + FILE_LOCK_TIMEOUT_MS
-  for (;;) {
-    try {
-      await mkdir(lockDir)
-      return async () => {
-        await rmdir(lockDir).catch(() => {})
-      }
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code
-      if (code !== "EEXIST") throw err
-      try {
-        const age = Date.now() - (await stat(lockDir)).mtimeMs
-        if (age > STALE_FILE_LOCK_MS) {
-          await rmdir(lockDir)
-          continue
-        }
-      } catch (lockErr) {
-        if ((lockErr as NodeJS.ErrnoException).code === "ENOENT") continue
-      }
-      if (Date.now() >= deadline) {
-        throw new Error(`Timed out waiting for lockfile writer ${lockDir}`)
-      }
-      await new Promise((resolve) => setTimeout(resolve, 25 + Math.floor(Math.random() * 25)))
-    }
-  }
 }
 
 /** Recorded successful-submission estimates, kept separate by provider unit. */

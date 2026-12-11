@@ -745,6 +745,15 @@ A set keeps the same stem and adds the role: a character base `bot` in a
 style with `outDir: "art/cast"` lands as `art/cast/bot-south.png`,
 `bot-west.png`, and so on; a loop as `bot.walk-frame-00.png` onwards.
 
+Two assets may not write the same file. The check compares paths
+case-insensitively, because `Hero.png` and `hero.png` are one file on the
+default macOS and Windows filesystems, and it includes the member files that
+are known before generation: a character base's, state's, or equipment item's
+rotations for its declared directions, and a ComfyUI frame set's numbered
+frames. An asset named `bot-south` beside a character base `bot` in the same
+directory is therefore a manifest error naming both assets. Members named after
+what the provider returns (tiles, loop frames) are not known in advance.
+
 ## Parallax sets
 
 A `parallax` set names a background's layers, far to near, for `pixelkiln
