@@ -90,6 +90,12 @@ provider, or a repeated provider. A `free` group may be written explicitly as
 zero. PixelKiln validates every ceiling before it submits any work.
 Single-provider manifests keep the shorter `--budget 12` form.
 
+"Unknown provider" means one the run has no work for at all, counting assets
+still blocked on a parent the run makes first. A later `gen` wave that needs
+only some of the named providers (a revision unblocked by its parent, say)
+carries on with what is left of each ceiling; paid work for a provider no
+keyed budget names stops the run before that wave instead.
+
 Filtering can reduce the run to one style, but the command still prints the
 provider group it will use. A single-group run may also use the unkeyed form:
 

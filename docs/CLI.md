@@ -190,7 +190,10 @@ pixelkiln gen --budget 40 --yes --accept-first
 ``` It stops when a wave finds nothing new, when a wave
 submits nothing, or when the remaining budget cannot cover the next wave; in
 that last case the earlier waves' work is saved and the message says to run
-`gen` again with a budget for the rest. `--force` applies to the first wave
+`gen` again with a budget for the rest. With provider-keyed budgets, a later
+wave that has work for only some of the named providers goes ahead; a wave
+with paid work for a provider no `--budget provider=` names stops there.
+`--force` applies to the first wave
 only: a child whose parent is being regenerated waits for the parent's new
 bytes and then goes once, in its own wave.
 
