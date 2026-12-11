@@ -2296,7 +2296,7 @@ Print the package version. `-v` is an alias.
 | `--strict` | plan/hash/doctor | Fail on any invalid manifest entry instead of listing it and continuing. |
 | `--yes`, `-y` | confirmed operations | Skip an interactive confirmation. For `refine approve`, it records an already-completed human review; it does not replace one. |
 | `--no-open` | pick/salvage/gallery/edit | Do not automatically open the browser (`open`, `xdg-open`, or `start`, by platform), or the editor for `edit`. |
-| `--edit` | gallery | Let the page change asset prompts, sizes, category, and tags, and add assets. Rewrites the manifest only; never contacts a provider or spends. Also offers the in-browser editor, for sprites and for a 3D model's textures, and **Open in Blender**; those write under `edits/`. |
+| `--edit` | gallery | Let the page change asset prompts, sizes, category, and tags, and add assets. Rewrites the manifest only; never contacts a provider or spends. Every path an edit names (category, source, reference, concept, outfit reference, mask, keypoints file, a new style's `outDir`) must be relative with no `..`, and an edit that would make an asset write outside the project, or outside an output folder the manifest already declares, is refused. Also offers the in-browser editor, for sprites and for a 3D model's textures, and **Open in Blender**; those write under `edits/`. |
 | `--no-editor` | gallery | With `--edit`, do not offer, install, or serve the in-browser editor. |
 | `--tag` | fetch/adopt | Also push tags after the command's primary work. |
 | `--refresh` | fetch | Re-download downloaded outputs and replace files whose object changed upstream; never generates, never overwrites a local edit without `--force`. |

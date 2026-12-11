@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { existsSync } from "node:fs"
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { sha256File } from "../src/hash.ts"
 import { loadManifest, resolveSpecs } from "../src/manifest.ts"
-import { applyManifestEdit, priceManifestEdit } from "../src/manifest-edit.ts"
+import { applyManifestEdit, ManifestEditSchema, priceManifestEdit } from "../src/manifest-edit.ts"
 import { encodeRgbaPng } from "../src/png.ts"
 import type { Lock } from "../src/types.ts"
 import { createGalleryEditHandler, createGalleryPriceHandler } from "../src/gallery/edit.ts"
@@ -180,5 +180,77 @@ describe("uploading an image for a manifest input", () => {
     await expect(edit({ action: "upload-image", path: "refs/d.png", base64: Buffer.from("not an image").toString("base64") })).rejects.toThrow(/not a readable PNG or JPEG/)
     await expect(edit({ action: "upload-image", path: "refs/a.png", base64: sprite() })).rejects.toThrow(/already exists/)
     await edit({ action: "upload-image", path: "refs/a.png", base64: sprite(), overwrite: true })
+  })
+})
+
+describe("edits stay inside the project", () => {
+  const envelope = { expectedSha256: "0".repeat(64) }
+  const refused = (edit: Record<string, unknown>) => {
+    const result = ManifestEditSchema.safeParse({ ...envelope, ...edit })
+    return !result.success && result.error.issues.some((issue) => /inside the project/.test(issue.message))
+  }
+
+  it.each([
+    ["a patched category", { action: "patch-asset", assetId: "crate", patch: { category: "../../../../tmp/x" } }],
+    ["an absolute patched category", { action: "patch-asset", assetId: "crate", patch: { category: "/tmp/x" } }],
+    ["a Windows drive category", { action: "patch-asset", assetId: "crate", patch: { category: "C:\\tmp" } }],
+    ["a new asset's category", { action: "add-asset", assetId: "x", asset: { prompt: "x", category: "a/../../b" } }],
+    ["a set-source path", { action: "set-source", assetId: "crate", styleId: "props", source: "../outside.png" }],
+    ["a keypoints file", { action: "add-asset", assetId: "x", asset: { revision: { mode: "animate-skeleton", from: "crate", keypointsFile: "../k.json", direction: "south" } } }],
+    ["a reference image", { action: "add-asset", assetId: "x", asset: { prompt: "x", reference: "/etc/ref.png" } }],
+    ["a per-direction reference", { action: "add-asset", assetId: "x", asset: { prompt: "x", reference: { south: "../ref.png" } } }],
+    ["a concept image", { action: "add-asset", assetId: "x", asset: { prompt: "x", concept: "..\\concept.png" } }],
+    ["an outfit reference", { action: "add-asset", assetId: "x", asset: { outfit: { of: "crate.walk", reference: "../fit.png" } } }],
+    ["a set-source inside a batch", { action: "batch", edits: [{ action: "set-source", assetId: "crate", styleId: "props", source: "/x.png" }] }],
+  ])("the schema refuses %s outside the project", (_what, edit) => {
+    expect(refused(edit)).toBe(true)
+  })
+
+  it("the schema still takes ordinary relative paths and a cleared category", () => {
+    for (const edit of [
+      { action: "patch-asset", assetId: "crate", patch: { category: "props/wood" } },
+      { action: "patch-asset", assetId: "crate", patch: { category: null } },
+      { action: "patch-asset", assetId: "crate", patch: { category: "" } },
+      { action: "set-source", assetId: "crate", styleId: "props", source: "art/crate..v2.png" },
+      { action: "add-asset", assetId: "x", asset: { prompt: "x", reference: { south: "refs/s.png" }, concept: "refs/c.png" } },
+    ]) {
+      expect(ManifestEditSchema.safeParse({ ...envelope, ...edit }).success).toBe(true)
+    }
+  })
+
+  it("refuses a library edit whose output would land outside the project, and writes nothing", async () => {
+    const before = await readFile(manifestPath, "utf8")
+    await expect(applyManifestEdit(manifestPath, {
+      action: "patch-asset", assetId: "crate", expectedSha256: await expected(),
+      patch: { category: "../../../../../../tmp/escaped" },
+    })).rejects.toThrow(/props\/crate would write .*outside the project/)
+    expect(await readFile(manifestPath, "utf8")).toBe(before)
+    for (const spec of await resolveSpecs(await loadManifest(manifestPath))) {
+      expect(path.relative(dir, spec.outFile).startsWith("..")).toBe(false)
+    }
+  })
+
+  it("keeps editing a manifest that already writes to a declared folder outside it", async () => {
+    const project = path.join(dir, "art")
+    const nested = path.join(project, "pixelkiln.manifest.json")
+    await mkdir(project, { recursive: true })
+    await writeFile(nested, JSON.stringify({
+      name: "outside",
+      provider: "pixellab",
+      styles: { props: { outDir: "../game/assets" } },
+      assets: { crate: { prompt: "a crate", width: 32, height: 32 } },
+    }, null, 2) + "\n")
+
+    const one = await applyManifestEdit(nested, {
+      action: "patch-asset", assetId: "crate", expectedSha256: await sha256File(nested), patch: { category: "props" },
+    })
+    expect(one.changed).toBe(true)
+    const [spec] = await resolveSpecs(await loadManifest(nested))
+    expect(spec!.outFile).toBe(path.join(dir, "game", "assets", "props", "crate.png"))
+
+    // Leaving that declared folder is still refused.
+    await expect(applyManifestEdit(nested, {
+      action: "patch-asset", assetId: "crate", expectedSha256: one.sha256, patch: { category: "../../elsewhere" },
+    })).rejects.toThrow(/outside the project/)
   })
 })
