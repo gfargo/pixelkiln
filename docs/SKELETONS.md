@@ -298,7 +298,7 @@ must keep scale, camera and ground line fixed across a set. See
 The 3D research builds a mesh from a character's eight drawn directions,
 binds it to a skeleton, and drives it with motion. It is research, not a
 command yet. [3D characters from sprites](./CHARACTERS_3D.md) is the guide,
-and [Research: 3D models from sprites](./RESEARCH_3D.md) records every step.
+and [Research: 3D models from sprites](https://pixelkiln.griffen.codes/docs/research-3d) records every step.
 
 The rig starts from the same 18 joints. They are estimated in each of the
 eight directions, and the eight flat answers are combined into one position

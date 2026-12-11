@@ -11,6 +11,8 @@ The scripts behind the research notes in the docs. They are rough, take paths as
 
 Notes live in `docs/` as `RESEARCH_<TOPIC>.md`, are registered in `website/app/lib/docs.ts` under the Research group, and keep their pictures in `website/public/research/<topic>/`.
 
+The npm package leaves the notes out (`!docs/RESEARCH_*.md` in the `files` list of `package.json`), so a guide that ships in the package links to a note by its website page, `https://pixelkiln.griffen.codes/docs/research-<topic>`, not by a relative path. `npm run test:docs` checks this.
+
 Add a numbered experiment in the order it was run. For each one, write:
 
 - **Question**: what the experiment was meant to find out.

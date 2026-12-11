@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -62,6 +62,40 @@ try {
     throw new Error("published package unexpectedly contains raw src/")
   }
 
+  // Source maps, a CLI bundle that carried its own copy of the library, and
+  // the research notes once made up over half of the package. Keep them out,
+  // and keep the whole install under a budget so a new heavy file is a
+  // decision, not an accident.
+  const shipped = []
+  const walk = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const resolved = path.join(directory, entry.name)
+      if (entry.isDirectory()) {
+        if (entry.name !== "node_modules") walk(resolved)
+      } else {
+        shipped.push({ file: path.relative(installed, resolved).split(path.sep).join("/"), size: statSync(resolved).size })
+      }
+    }
+  }
+  walk(installed)
+  const maps = shipped.filter(({ file }) => file.endsWith(".map"))
+  if (maps.length > 0) {
+    throw new Error(`published package contains source maps: ${maps.map(({ file }) => file).join(", ")}`)
+  }
+  const research = shipped.filter(({ file }) => /^docs\/RESEARCH_[^/]*\.md$/.test(file))
+  if (research.length > 0) {
+    throw new Error(`published package contains research notes: ${research.map(({ file }) => file).join(", ")}`)
+  }
+  const budget = 8 * 1024 * 1024
+  const unpacked = shipped.reduce((sum, { size }) => sum + size, 0)
+  if (unpacked > budget) {
+    const largest = [...shipped].sort((a, b) => b.size - a.size).slice(0, 5)
+    throw new Error(
+      `published package is ${(unpacked / 1024 / 1024).toFixed(1)} MB unpacked, over its ${budget / 1024 / 1024} MB budget; ` +
+        `largest: ${largest.map(({ file, size }) => `${file} (${(size / 1024).toFixed(0)} KB)`).join(", ")}`,
+    )
+  }
+
   const installedManifest = JSON.parse(readFileSync(path.join(installed, "package.json"), "utf8"))
   if (installedManifest.bin?.pixelkiln !== "bin/pixelkiln.js") {
     throw new Error(
@@ -80,6 +114,46 @@ try {
     "const m = require('pixelkiln'); if (typeof m.buildPlan !== 'function' || typeof m.verifyArtifactBundle !== 'function' || typeof m.verifyRecipe !== 'function' || typeof m.checkQualityBaseline !== 'function' || typeof m.shouldPersistSourceUrl !== 'function') process.exit(1); const html = m.renderGallery({ project: { name: 'smoke' }, items: [], totals: { entries: 0 } }); if (!html.includes('function renderJobs') || !html.includes('--checker:')) process.exit(2)",
   ], consumer)
 
+  // The full declarations ship once, as index.d.cts; index.d.ts re-exports
+  // them. Check that both conditions still resolve to real types (not `any`)
+  // under each module resolution a consumer is likely to use.
+  const typeCheck = [
+    "type IsAny<T> = 0 extends 1 & T ? true : false",
+    "export const notAny: [IsAny<typeof buildPlan>, IsAny<Manifest>] = [false, false]",
+  ]
+  writeFileSync(path.join(consumer, "import.mts"), [`import { buildPlan, type Manifest } from "pixelkiln"`, ...typeCheck].join("\n"))
+  writeFileSync(path.join(consumer, "require.cts"), [
+    `import pixelkiln = require("pixelkiln")`,
+    "const buildPlan = pixelkiln.buildPlan",
+    "type Manifest = pixelkiln.Manifest",
+    ...typeCheck,
+  ].join("\n"))
+  writeFileSync(path.join(consumer, "bundler.ts"), [`import { buildPlan, type Manifest } from "pixelkiln"`, ...typeCheck].join("\n"))
+  const tsc = path.join(root, "node_modules", "typescript", "bin", "tsc")
+  for (const [mode, files] of [
+    ["node16", ["import.mts", "require.cts"]],
+    ["nodenext", ["import.mts", "require.cts"]],
+    ["bundler", ["bundler.ts"]],
+  ]) {
+    writeFileSync(path.join(consumer, "tsconfig.json"), JSON.stringify({
+      compilerOptions: {
+        module: mode === "bundler" ? "esnext" : mode,
+        moduleResolution: mode,
+        strict: true,
+        noEmit: true,
+        skipLibCheck: false,
+        typeRoots: [path.join(root, "node_modules", "@types")],
+        types: ["node"],
+      },
+      files,
+    }))
+    try {
+      run(process.execPath, [tsc, "-p", "tsconfig.json"], consumer)
+    } catch (error) {
+      throw new Error(`published types do not check under moduleResolution ${mode}:\n${error.stdout ?? error}`)
+    }
+  }
+
   const cli = path.join(
     consumer,
     "node_modules",
@@ -96,7 +170,7 @@ try {
     throw new Error("installed CLI did not expose the bundled ComfyUI recipe")
   }
 
-  console.log(`package smoke passed: ESM, CommonJS, CLI (${version})`)
+  console.log(`package smoke passed: ESM, CommonJS, types, CLI (${version})`)
 } finally {
   rmSync(scratch, { recursive: true, force: true })
 }

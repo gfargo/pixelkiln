@@ -23,6 +23,27 @@ const markdown = [
   ...markdownFiles(path.join(root, "skills")),
 ]
 
+// Docs the npm package leaves out (negated `files` entries such as
+// `!docs/RESEARCH_*.md`) stay in the repository and on the website. A
+// Markdown file the package does ship must not link to one by a relative
+// path, which would dangle inside node_modules; it links to the website page.
+const packageFiles = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).files ?? []
+const unpublishedPatterns = packageFiles
+  .filter((entry) => entry.startsWith("!"))
+  .map((entry) => new RegExp(`^${entry.slice(1).split("*").map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")}$`))
+const isUnpublished = (file) => {
+  const relative = path.relative(root, file).split(path.sep).join("/")
+  return unpublishedPatterns.some((pattern) => pattern.test(relative))
+}
+const siteRegistry = readFileSync(path.join(root, "website", "app", "lib", "docs.ts"), "utf8")
+const siteSlugByFile = new Map(
+  [...siteRegistry.matchAll(/slug:\s*"([^"]+)"[\s\S]*?file:\s*"([^"]+)"/g)].map((match) => [match[2], match[1]]),
+)
+const siteUrl = (file) => {
+  const slug = siteSlugByFile.get(path.relative(root, file).split(path.sep).join("/"))
+  return slug ? `https://pixelkiln.griffen.codes/docs/${slug}` : undefined
+}
+
 for (const file of markdown) {
   const source = readFileSync(file, "utf8")
   const links = source.matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)
@@ -38,6 +59,11 @@ for (const file of markdown) {
     const resolved = path.resolve(path.dirname(file), decodeURIComponent(withoutAnchor))
     if (!existsSync(resolved)) {
       failures.push(`${path.relative(root, file)} links to missing ${target}`)
+    } else if (!isUnpublished(file) && isUnpublished(resolved)) {
+      failures.push(
+        `${path.relative(root, file)} links to ${target}, which the npm package leaves out; ` +
+          `link to ${siteUrl(resolved) ?? "its website page"} instead`,
+      )
     }
   }
 }
@@ -49,9 +75,7 @@ if (readmeLines > 400) {
 }
 
 // The README sends readers to the website's guides, so each of those links has to name a guide the site publishes.
-const siteSlugs = new Set(
-  [...readFileSync(path.join(root, "website", "app", "lib", "docs.ts"), "utf8").matchAll(/slug:\s*"([^"]+)"/g)].map((match) => match[1]),
-)
+const siteSlugs = new Set([...siteRegistry.matchAll(/slug:\s*"([^"]+)"/g)].map((match) => match[1]))
 for (const match of readme.matchAll(/https:\/\/pixelkiln\.griffen\.codes\/docs\/([a-z0-9-]+)/g)) {
   if (!siteSlugs.has(match[1])) failures.push(`README.md links to /docs/${match[1]}, which the website does not publish`)
 }
@@ -60,8 +84,15 @@ const docsIndex = readFileSync(path.join(root, "docs", "README.md"), "utf8")
 for (const file of markdownFiles(path.join(root, "docs"))) {
   if (path.basename(file) === "README.md") continue
   const relative = path.relative(path.join(root, "docs"), file).split(path.sep).join("/")
-  if (!docsIndex.includes(`(${relative})`) && !docsIndex.includes(`(./${relative})`)) {
-    failures.push(`docs/README.md does not link to docs/${relative}`)
+  // A doc the package leaves out is listed by its website page (see above).
+  const listed = isUnpublished(file)
+    ? siteUrl(file) !== undefined && docsIndex.includes(`(${siteUrl(file)})`)
+    : docsIndex.includes(`(${relative})`) || docsIndex.includes(`(./${relative})`)
+  if (!listed) {
+    failures.push(
+      `docs/README.md does not link to docs/${relative}` +
+        (isUnpublished(file) ? ` (left out of the package, so by its website page ${siteUrl(file) ?? "(none registered)"})` : ""),
+    )
   }
 }
 
