@@ -334,10 +334,13 @@ describe("asset revisions", () => {
     const plan = await buildPlan([child], lock)
 
     await writeFile(path.join(dir, "source.png"), png(180))
-    await expect(submit(provider, loaded, plan.actionable, lock, lockPath, { spacingMs: 0 }))
-      .rejects.toThrow(/source changed after the manifest was resolved/)
+    // Refused at the spending boundary: nothing is sent or spent, and the
+    // item is recorded as failed rather than aborting the rest of the batch.
+    expect(await submit(provider, loaded, plan.actionable, lock, lockPath, { spacingMs: 0 }))
+      .toMatchObject({ submitted: 0, failed: 1, spent: 0 })
     expect(provider.submissions).toEqual([])
-    expect(lock.entries).toEqual({})
+    expect(lock.entries[lockKey("base", "revised")]).toMatchObject({ status: "failed", cost: 0 })
+    expect(lock.entries[lockKey("base", "revised")]!.error).toMatch(/source changed after the manifest was resolved/)
 
     child = await resolveChild(await loadManifest(manifestPath))
     await submit(provider, loaded, (await buildPlan([child], lock)).actionable, lock, lockPath, {
