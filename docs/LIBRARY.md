@@ -549,8 +549,16 @@ custom providers. It retries transport failures, 408, 429, 500, 502, 503, and
 504 up to `MAX_RETRIES` (4) more times, waits on `Retry-After` when the server
 sends one and on exponential backoff with jitter otherwise, and gives each
 attempt its own 120-second timeout unless the caller passes a signal. An abort
-the caller asked for is never retried. Pass `{ retries: 0 }` on a call that
-must answer fast; the built-in connectivity checks behind `doctor` do.
+the caller asked for is never retried, and it also ends a wait between
+attempts at once, rejecting with the signal's reason. A `Retry-After` longer
+than `MAX_RETRY_AFTER_MS` (60 seconds) is not waited on: the throttled response
+goes back to the caller as the last one would. Pass `{ retries: 0 }` on a call
+that must answer fast; the built-in connectivity checks behind `doctor` do.
+
+`readCapped(res, maxBytes, label?)` reads a response body with a size limit:
+it refuses an over-limit `Content-Length` before reading, and otherwise counts
+bytes as the body streams and cancels it once the limit is passed. Every
+built-in download reads through it with `MAX_DOWNLOAD_BYTES` (64 MiB).
 
 Pass `{ idempotent: false }`, on the options or on one call, for a request
 that starts paid work. A timeout, a reset, or a 5xx may arrive after the
@@ -559,11 +567,12 @@ connection that never opened (`failedBeforeSending(error)` tells the two
 apart). The built-in adapters mark every paid submission this way.
 
 ```ts
-import { fetchWithRetry } from "pixelkiln"
+import { fetchWithRetry, MAX_DOWNLOAD_BYTES, readCapped } from "pixelkiln"
 
 const http = fetchWithRetry(undefined, { timeoutMs: 30_000 })
 // Starts a billed job: resent only after a 429 or a refused connection.
 const res = await http("https://api.example.test/jobs", { method: "POST", body, idempotent: false })
+const bytes = await readCapped(await http("https://cdn.example.test/out.png"), MAX_DOWNLOAD_BYTES, "download")
 ```
 
 `isSensitiveSourceUrl` detects credential-bearing provider URLs, while

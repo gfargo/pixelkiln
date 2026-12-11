@@ -17,13 +17,52 @@
  *
  * Every attempt gets its own timeout unless the caller brings a signal. An
  * abort the caller asked for is never retried; a timeout of our own is, for
- * an idempotent request only.
+ * an idempotent request only. The caller's abort also ends a wait between
+ * attempts, and a Retry-After longer than MAX_RETRY_AFTER_MS hands the
+ * response back instead of sleeping.
  */
 
 export const MAX_RETRIES = 4
 export const DEFAULT_TIMEOUT_MS = 120_000
+/**
+ * The longest Retry-After PixelKiln sleeps through. A server that asks for
+ * more is describing an outage or a spent quota, not a burst, so the response
+ * goes back to the caller at once instead of holding a run for hours.
+ */
+export const MAX_RETRY_AFTER_MS = 60_000
 
-const sleepFor = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+/** A timer that clears itself and rejects with the signal's reason when the signal aborts. */
+const sleepFor = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal!.reason)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener("abort", onAbort, { once: true })
+  })
+
+/**
+ * Settle with `promise`, or reject with the signal's reason as soon as it
+ * aborts, whichever comes first. A replaced `sleep` that ignores the signal
+ * still cannot hold an aborted call.
+ */
+function untilAborted<T>(promise: Promise<T>, signal?: AbortSignal | null): Promise<T> {
+  if (!signal) return promise
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason)
+    signal.addEventListener("abort", onAbort, { once: true })
+    promise.then(
+      (value) => { signal.removeEventListener("abort", onAbort); resolve(value) },
+      (error) => { signal.removeEventListener("abort", onAbort); reject(error) },
+    )
+  })
+}
 
 /**
  * Throttling, a timed-out request, and the four 5xx codes that describe a
@@ -86,8 +125,8 @@ export interface RetryOptions {
   retries?: number
   /** Per-attempt timeout used when the caller passes no signal. */
   timeoutMs?: number
-  /** Replaced in tests so backoff costs no wall-clock time. */
-  sleep?: (ms: number) => Promise<void>
+  /** Replaced in tests so backoff costs no wall-clock time. Receives the caller's signal, if any. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
   /** Called before each wait; lets a client log or count retries. */
   onRetry?: (info: { attempt: number; waitMs: number; status?: number; error?: unknown }) => void
   /**
@@ -128,16 +167,53 @@ export function fetchWithRetry(request?: typeof fetch, opts: RetryOptions = {}):
         if (!idempotent && !failedBeforeSending(error)) throw error
         const waitMs = backoffMs(attempt)
         opts.onRetry?.({ attempt, waitMs, error })
-        await sleep(waitMs)
+        await untilAborted(sleep(waitMs, rest.signal ?? undefined), rest.signal)
         continue
       }
       if (res.ok || !shouldRetry(res.status) || attempt >= retries) return res
       if (!idempotent && res.status !== 429) return res
-      // The server knows better than we do how long to wait.
-      const waitMs = retryAfterMs(res.headers.get("retry-after")) ?? backoffMs(attempt)
+      // The server knows better than we do how long to wait, up to a point:
+      // past MAX_RETRY_AFTER_MS the caller gets the response now.
+      const asked = retryAfterMs(res.headers.get("retry-after"))
+      if (asked !== null && asked > MAX_RETRY_AFTER_MS) return res
+      const waitMs = asked ?? backoffMs(attempt)
       await res.body?.cancel().catch(() => {})
       opts.onRetry?.({ attempt, waitMs, status: res.status })
-      await sleep(waitMs)
+      await untilAborted(sleep(waitMs, rest.signal ?? undefined), rest.signal)
     }
   }
+}
+
+/**
+ * Read a response body into memory, refusing one larger than `maxBytes`.
+ * A Content-Length over the cap is refused before any body is read, and the
+ * body is streamed with a running count, so a server that sends no length or
+ * a false one is cut off at the cap rather than buffered whole. `label` names
+ * the download in the error: "<label> exceeds the N-byte safety limit".
+ */
+export async function readCapped(res: Response, maxBytes: number, label = "response"): Promise<Buffer> {
+  const tooLarge = () => new Error(`${label} exceeds the ${maxBytes}-byte safety limit`)
+  const declared = res.headers.get("content-length")
+  if (declared !== null && declared.trim() !== "") {
+    const length = Number(declared)
+    if (Number.isFinite(length) && length > maxBytes) {
+      await res.body?.cancel().catch(() => {})
+      throw tooLarge()
+    }
+  }
+  if (!res.body) return Buffer.alloc(0)
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let received = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    received += value.byteLength
+    if (received > maxBytes) {
+      await reader.cancel().catch(() => {})
+      throw tooLarge()
+    }
+    chunks.push(value)
+  }
+  return Buffer.concat(chunks, received)
 }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { backoffMs, failedBeforeSending, fetchWithRetry, MAX_RETRIES, retryAfterMs, shouldRetry } from "../src/http.ts"
-import { PixelLabClient } from "../src/client.ts"
+import { backoffMs, failedBeforeSending, fetchWithRetry, MAX_RETRIES, MAX_RETRY_AFTER_MS, readCapped, retryAfterMs, shouldRetry } from "../src/http.ts"
+import { MAX_DOWNLOAD_BYTES, PixelLabClient } from "../src/client.ts"
 import { createProvider } from "../src/providers/registry.ts"
 import { FAKE_PNG } from "../src/providers/fake.ts"
 
@@ -104,6 +104,54 @@ describe("fetchWithRetry", () => {
     })
     const http = fetchWithRetry(request as unknown as typeof fetch, { sleep: instant })
     await expect(http("https://api.test/x", { signal: controller.signal })).rejects.toBeTruthy()
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it("hands back a response whose Retry-After is longer than it will wait", async () => {
+    const request = vi.fn(async () => reply(429, "", { "retry-after": "86400" }))
+    const waits: number[] = []
+    const http = fetchWithRetry(request as unknown as typeof fetch, { sleep: async (ms) => { waits.push(ms) } })
+    expect((await http("https://api.test/x")).status).toBe(429)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(waits).toEqual([])
+    expect(MAX_RETRY_AFTER_MS).toBe(60_000)
+  })
+
+  it("still waits on a Retry-After at the limit", async () => {
+    let calls = 0
+    const request = vi.fn(async () => (++calls === 1 ? reply(503, "", { "retry-after": "60" }) : reply(200)))
+    const waits: number[] = []
+    const http = fetchWithRetry(request as unknown as typeof fetch, { sleep: async (ms) => { waits.push(ms) } })
+    expect((await http("https://api.test/x")).status).toBe(200)
+    expect(waits).toEqual([60_000])
+  })
+
+  it("stops waiting between attempts as soon as the caller aborts", async () => {
+    const request = vi.fn(async (_input: unknown, init?: RequestInit) => {
+      init?.signal?.throwIfAborted()
+      return reply(503, "", { "retry-after": "30" })
+    })
+    // The real timer: a 30-second wait that the abort must cut short.
+    const http = fetchWithRetry(request as unknown as typeof fetch)
+    const controller = new AbortController()
+    const reason = new Error("caller gave up")
+    setTimeout(() => controller.abort(reason), 20)
+    const started = Date.now()
+    await expect(http("https://api.test/x", { signal: controller.signal })).rejects.toBe(reason)
+    expect(Date.now() - started).toBeLessThan(1000)
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+
+  it("stops waiting on abort even when the injected sleep ignores the signal", async () => {
+    const request = vi.fn(async () => { throw new TypeError("fetch failed") })
+    const controller = new AbortController()
+    const http = fetchWithRetry(request as unknown as typeof fetch, {
+      sleep: () => {
+        queueMicrotask(() => controller.abort(new Error("stop")))
+        return new Promise(() => {})
+      },
+    })
+    await expect(http("https://api.test/x", { signal: controller.signal })).rejects.toThrow("stop")
     expect(request).toHaveBeenCalledTimes(1)
   })
 
@@ -285,5 +333,89 @@ describe("every provider client retries", () => {
     // history polls go through the retrying path
     await expect(provider.poll("missing-prompt#9", "map")).resolves.toMatchObject({ status: "processing" })
     expect(calls).toBeGreaterThanOrEqual(3)
+  })
+})
+
+/** A body that never ends, one shared chunk at a time, and counts what was asked of it. */
+function endless(chunkBytes = 1024 * 1024) {
+  const chunk = new Uint8Array(chunkBytes)
+  const state = { pulled: 0, cancelled: false }
+  const stream = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      state.pulled += chunkBytes
+      controller.enqueue(chunk)
+    },
+    cancel() {
+      state.cancelled = true
+    },
+  })
+  return { stream, state }
+}
+
+describe("readCapped", () => {
+  it("returns a body within the cap", async () => {
+    expect((await readCapped(reply(200, "abcdef"), 6)).toString()).toBe("abcdef")
+  })
+
+  it("refuses an over-cap Content-Length before reading the body", async () => {
+    const { stream, state } = endless()
+    const res = new Response(stream, { headers: { "content-length": "101" } })
+    await expect(readCapped(res, 100, "download x")).rejects.toThrow("download x exceeds the 100-byte safety limit")
+    expect(state.cancelled).toBe(true)
+  })
+
+  it("stops a body with no length, or a false one, at the cap", async () => {
+    for (const headers of [{}, { "content-length": "10" }]) {
+      const { stream, state } = endless(64)
+      await expect(readCapped(new Response(stream, { headers }), 1000)).rejects.toThrow(/exceeds the 1000-byte safety limit/)
+      expect(state.cancelled).toBe(true)
+      expect(state.pulled).toBeLessThan(2000)
+    }
+  })
+})
+
+/**
+ * Every download path stops at MAX_DOWNLOAD_BYTES while the body streams,
+ * and refuses an over-cap Content-Length without reading.
+ */
+describe("every download is capped while it streams", () => {
+  const env: Record<string, string | undefined> = {}
+  const keys = ["RD_API_KEY", "SCENARIO_SDK_API_KEY", "SCENARIO_SDK_API_SECRET"]
+  beforeEach(() => {
+    for (const key of keys) env[key] = process.env[key]
+    process.env.RD_API_KEY = "rdpk-test"
+    process.env.SCENARIO_SDK_API_KEY = "k"
+    process.env.SCENARIO_SDK_API_SECRET = "s"
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    for (const key of keys) {
+      if (env[key] === undefined) delete process.env[key]
+      else process.env[key] = env[key]
+    }
+  })
+
+  const downloads: Array<[string, () => Promise<Buffer>]> = [
+    ["PixelLab download", () => new PixelLabClient("key").download("https://cdn.test/a.png")],
+    ["PixelLab exportAsset", () => new PixelLabClient("key").exportAsset("object", "obj-1", "zip")],
+    ["PixelLab exportEquipment", () => new PixelLabClient("key").exportEquipment("char-1")],
+    ["Retro Diffusion", () => createProvider("retrodiffusion", "online").download("https://cdn.test/a.png")],
+    ["Scenario", () => createProvider("scenario", "online").download("https://cdn.test/a.png")],
+    ["ComfyUI", () => createProvider("comfyui", "online").download("https://comfy.test/view?filename=a.png")],
+  ]
+
+  it.each(downloads)("%s stops an endless body at the cap", async (_name, download) => {
+    const { stream, state } = endless()
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(stream, { status: 200 })))
+    await expect(download()).rejects.toThrow(`exceeds the ${MAX_DOWNLOAD_BYTES}-byte safety limit`)
+    expect(state.cancelled).toBe(true)
+    expect(state.pulled).toBeLessThanOrEqual(MAX_DOWNLOAD_BYTES + 4 * 1024 * 1024)
+  })
+
+  it.each(downloads)("%s refuses an over-cap Content-Length", async (_name, download) => {
+    const { stream, state } = endless()
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(stream, { status: 200, headers: { "content-length": String(MAX_DOWNLOAD_BYTES + 1) } })))
+    await expect(download()).rejects.toThrow(`exceeds the ${MAX_DOWNLOAD_BYTES}-byte safety limit`)
+    expect(state.pulled).toBeLessThanOrEqual(2 * 1024 * 1024)
   })
 })
