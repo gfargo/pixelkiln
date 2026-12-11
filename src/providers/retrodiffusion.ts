@@ -1,4 +1,4 @@
-import { fetchWithRetry, type RetryingFetch, type RetryOptions } from "../http.ts"
+import { fetchWithRetry, type RetryInit, type RetryingFetch, type RetryOptions } from "../http.ts"
 import { ProviderError } from "../errors.ts"
 import { paletteSwatch } from "../png.ts"
 import type {
@@ -58,7 +58,8 @@ class RetroDiffusionClient {
   }
 
   async submit(body: Record<string, unknown>): Promise<string> {
-    const response = await this.call("/inferences", { method: "POST", body: JSON.stringify(body) })
+    // Billed on acceptance; a resend after a timeout or 5xx could bill twice.
+    const response = await this.call("/inferences", { method: "POST", body: JSON.stringify(body), idempotent: false })
     const taskId = (response as { task_id?: unknown }).task_id
     if (typeof taskId !== "string" || !taskId) {
       throw new Error("Retro Diffusion did not return an async task id")
@@ -98,7 +99,7 @@ class RetroDiffusionClient {
     return Buffer.from(await response.arrayBuffer())
   }
 
-  private async call(path: string, init: RequestInit = {}): Promise<unknown> {
+  private async call(path: string, init: RetryInit = {}): Promise<unknown> {
     if (!this.token) throw new Error("RD_API_KEY is not set")
     const response = await this.request(`${this.baseUrl}${path}`, {
       ...init,

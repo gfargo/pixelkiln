@@ -1,7 +1,7 @@
 import type { CharacterDirection, CharacterProportions, ResolvedStyleImage, UiElement, UiPiece } from "./types.ts"
 import { z } from "zod"
 import { ProviderError } from "./errors.ts"
-import { fetchWithRetry, type RetryingFetch } from "./http.ts"
+import { fetchWithRetry, type RetryInit, type RetryingFetch } from "./http.ts"
 import { RigKeypointSchema, SkeletonKeypointSchema, SkeletonRigSchema, type PoseJoint, type RigJoint, type SkeletonKeypoint } from "./skeleton.ts"
 
 /**
@@ -1004,11 +1004,20 @@ export class PixelLabClient {
     this.http = fetchWithRetry(undefined, { timeoutMs })
   }
 
-  /** Retries transport failures, 429, and 5xx; see http.ts for the policy. */
-  private async request<T>(path: string, init?: RequestInit): Promise<T> {
+  /**
+   * Retries transport failures, 429, and 5xx; see http.ts for the policy.
+   *
+   * Every PixelLab POST starts work: a paid generation, an edit, or an import
+   * that makes a new object. None of them is safe to send twice, so a POST is
+   * non-idempotent unless its caller says otherwise, and is retried only on a
+   * 429 or a connection that never opened. GET, PATCH and DELETE set or read
+   * state and keep the full retry policy.
+   */
+  private async request<T>(path: string, init?: RetryInit): Promise<T> {
     const auth = this.apiKey.startsWith("Bearer ") ? this.apiKey : `Bearer ${this.apiKey}`
     const res = await this.http(`${BASE}${path}`, {
       ...init,
+      idempotent: init?.idempotent ?? (init?.method ?? "GET").toUpperCase() !== "POST",
       headers: {
         Authorization: auth,
         "Content-Type": "application/json",

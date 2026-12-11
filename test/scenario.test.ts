@@ -241,6 +241,19 @@ describe("Scenario provider", () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it("sends the paid generation once when the reply is a 5xx", async () => {
+    let paid = 0
+    vi.stubGlobal("fetch", vi.fn(async (input) => {
+      const url = new URL(String(input))
+      if (url.searchParams.get("dryRun") === "true") return json({ creativeUnitsCost: 1, costDetails: {} })
+      paid++
+      return json({ message: "bad gateway" }, 502)
+    }))
+    const { spec } = await project()
+    await expect(createProvider("scenario", "online").submit(spec, [])).rejects.toThrow(/502/)
+    expect(paid).toBe(1)
+  })
+
   it("sends an identical body through free preflight before the paid request", async () => {
     const requests: Array<{ url: URL; init: RequestInit }> = []
     vi.stubGlobal("fetch", vi.fn(async (input, init) => {

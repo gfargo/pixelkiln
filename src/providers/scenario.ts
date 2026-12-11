@@ -138,8 +138,10 @@ class ScenarioClient {
       // A 429 here means this account's concurrent-job limit refused the
       // request, so nothing was accepted or billed; wait it out instead of
       // failing the asset. The default four retries give up after about half
-      // a minute, before a running job has finished.
-      { method: "POST", body: JSON.stringify(body), retries: SUBMIT_RETRIES },
+      // a minute, before a running job has finished. Anything else (a
+      // timeout, a 5xx) may arrive after the job was accepted and billed, so
+      // it is not resent.
+      { method: "POST", body: JSON.stringify(body), retries: SUBMIT_RETRIES, idempotent: false },
       { projectId },
     )
     const job = (response as { job?: unknown })?.job

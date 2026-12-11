@@ -542,11 +542,18 @@ attempt its own 120-second timeout unless the caller passes a signal. An abort
 the caller asked for is never retried. Pass `{ retries: 0 }` on a call that
 must answer fast; the built-in connectivity checks behind `doctor` do.
 
+Pass `{ idempotent: false }`, on the options or on one call, for a request
+that starts paid work. A timeout, a reset, or a 5xx may arrive after the
+provider accepted the job, so such a request is resent only after a 429 or a
+connection that never opened (`failedBeforeSending(error)` tells the two
+apart). The built-in adapters mark every paid submission this way.
+
 ```ts
 import { fetchWithRetry } from "pixelkiln"
 
 const http = fetchWithRetry(undefined, { timeoutMs: 30_000 })
-const res = await http("https://api.example.test/jobs", { method: "POST", body })
+// Starts a billed job: resent only after a 429 or a refused connection.
+const res = await http("https://api.example.test/jobs", { method: "POST", body, idempotent: false })
 ```
 
 `isSensitiveSourceUrl` detects credential-bearing provider URLs, while

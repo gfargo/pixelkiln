@@ -266,9 +266,16 @@ describe("the PixelLab provider and a vfx description", () => {
     expect(JSON.stringify(entry)).not.toContain("file://")
   })
 
-  it("retries a busy renderer (503) and regenerates as a fresh effect, recording the one it replaced", async () => {
+  it("does not resend a paid submit after a 503, and regenerates as a fresh effect, recording the one it replaced", async () => {
     const lock: Lock = { version: 2, entries: {} }
     api.submitStatuses = [503]
+    // A 5xx may come back after the job was accepted, so the paid POST is
+    // sent once; the asset is left for the next run instead.
+    await run(lock, { zap: { vfx: { description: "a blue lightning strike" } } })
+    expect(api.submitStatuses).toEqual([])
+    expect(api.posts).toHaveLength(0)
+    expect(lock.entries["fx/zap"]?.status).not.toBe("downloaded")
+
     await run(lock, { zap: { vfx: { description: "a blue lightning strike" } } })
     expect(api.posts).toHaveLength(1)
     expect(lock.entries["fx/zap"]!.status).toBe("downloaded")
