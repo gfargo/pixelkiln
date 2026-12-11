@@ -200,7 +200,10 @@ lock serializes separate processes. In-process saves queue per path, and
 field-level dirty patches merge separate snapshots so updates to different
 assets, or to different fields of one asset, do not silently lose the earlier
 write.
-Stale advisory locks are recoverable after their safety window.
+Stale advisory locks are recoverable after their safety window. A waiter that
+finds one renames it to a name of its own before removing it, so when two
+processes judge the same lock stale only one removes it, and neither can remove
+a live lock the other has just taken.
 
 ## Derived artifact transactions
 
