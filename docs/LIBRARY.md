@@ -520,7 +520,11 @@ Custom providers may implement `resolveInputs(inputs, context)` when assets can
 supply provider-owned values. Return `inputs` for runtime validation/submission
 and an optional JSON-safe `identity` for `specHash`. The identity must include
 every byte or scalar that can change provider output and must exclude
-machine-local paths or credentials. Providers that omit the hook fail closed
+machine-local paths or credentials. Its object keys are hashed in sorted
+order, so key order is not identity. A spec whose hash moved when that
+sorting was introduced carries the old one as `legacySpecHash`; `buildPlan`
+and `openProject` move a lock entry recorded under it to `specHash`
+(`adoptCurrentSpecHashes`), and the next `saveLock` writes the new hash. Providers that omit the hook fail closed
 when an asset declares non-empty `providerInputs`.
 
 `Provider.submit` receives an optional third `SubmitContext` argument. A custom
@@ -545,11 +549,18 @@ attempt its own 120-second timeout unless the caller passes a signal. An abort
 the caller asked for is never retried. Pass `{ retries: 0 }` on a call that
 must answer fast; the built-in connectivity checks behind `doctor` do.
 
+Pass `{ idempotent: false }`, on the options or on one call, for a request
+that starts paid work. A timeout, a reset, or a 5xx may arrive after the
+provider accepted the job, so such a request is resent only after a 429 or a
+connection that never opened (`failedBeforeSending(error)` tells the two
+apart). The built-in adapters mark every paid submission this way.
+
 ```ts
 import { fetchWithRetry } from "pixelkiln"
 
 const http = fetchWithRetry(undefined, { timeoutMs: 30_000 })
-const res = await http("https://api.example.test/jobs", { method: "POST", body })
+// Starts a billed job: resent only after a 429 or a refused connection.
+const res = await http("https://api.example.test/jobs", { method: "POST", body, idempotent: false })
 ```
 
 `isSensitiveSourceUrl` detects credential-bearing provider URLs, while

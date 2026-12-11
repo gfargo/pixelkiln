@@ -139,7 +139,11 @@ The spec hash covers what would change the generated image: provider and its
 options, generator, prompt, size, view, outline, shading, detail, seed,
 palette, style traits and style-image hashes, and the generator-specific
 settings. The output path, `source`, and `tags` do not feed it, so moving or
-retagging a file never makes it stale. From code, `specHash` and
+retagging a file never makes it stale. Provider options and inputs are hashed
+with their keys sorted, so reordering a style's `providerOptions` changes
+nothing either. Lockfiles from earlier releases recorded those keys in the
+order they were typed; such an entry still reads as current, and its hash is
+rewritten to the sorted form the next time the lockfile is saved. From code, `specHash` and
 `resolveSpecs` are exported from the package entry point; prefer this command
 to reaching into internals.
 
@@ -190,7 +194,10 @@ pixelkiln gen --budget 40 --yes --accept-first
 ``` It stops when a wave finds nothing new, when a wave
 submits nothing, or when the remaining budget cannot cover the next wave; in
 that last case the earlier waves' work is saved and the message says to run
-`gen` again with a budget for the rest. `--force` applies to the first wave
+`gen` again with a budget for the rest. With provider-keyed budgets, a later
+wave that has work for only some of the named providers goes ahead; a wave
+with paid work for a provider no `--budget provider=` names stops there.
+`--force` applies to the first wave
 only: a child whose parent is being regenerated waits for the parent's new
 bytes and then goes once, in its own wave.
 
@@ -470,7 +477,9 @@ more than one provider. The triage page is served under the same rules as
 Delete provider objects and characters previously tagged `pixelkiln:discard`. It is separate
 from salvage, lists targets, asks for confirmation, and refuses non-interactive
 deletion without `--yes`. Use `--dry-run` first. Pass `--provider` when the
-manifest uses more than one provider.
+manifest uses more than one provider. Before deleting, it re-reads the claim
+set (this project's lock, `--claims`, `--workspace`) and skips, with a list,
+any tagged item a lockfile still claims.
 
 ### `prune`
 
@@ -2291,8 +2300,8 @@ Print the package version. `-v` is an alias.
 | `--no-editor` | gallery | With `--edit`, do not offer, install, or serve the in-browser editor. |
 | `--tag` | fetch/adopt | Also push tags after the command's primary work. |
 | `--refresh` | fetch | Re-download downloaded outputs and replace files whose object changed upstream; never generates, never overwrites a local edit without `--force`. |
-| `--claims <paths>` | salvage | Other project lockfiles; repeatable and comma-separated. |
-| `--workspace <path>` | workspace/salvage/gallery | Workspace catalog path; defaults to `pixelkiln.workspace.json` for `workspace`. On salvage, derives the claim set instead of repeated `--claims`; on gallery, shows every registered project. |
+| `--claims <paths>` | salvage/purge | Other project lockfiles; repeatable and comma-separated. |
+| `--workspace <path>` | workspace/salvage/purge/gallery | Workspace catalog path; defaults to `pixelkiln.workspace.json` for `workspace`. On salvage and purge, derives the claim set instead of repeated `--claims`; on gallery, shows every registered project. |
 | `--provider <id>` | balance/adopt/salvage/purge/workspace add | Select the account provider for a mixed manifest, or set the workspace catalog's default provider hint. |
 | `--account <label>` | workspace add | Free-form account label, e.g. distinguishing sandboxes. |
 | `--all` | salvage dry run | List every unclaimed object rather than the first 30. |

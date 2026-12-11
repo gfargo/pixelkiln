@@ -2,7 +2,7 @@ import { readFile, writeFile, rename, mkdir, rmdir, rm, stat } from "node:fs/pro
 import { existsSync } from "node:fs"
 import path from "node:path"
 import { ProjectError } from "./errors.ts"
-import { parseLock, type Lock, type LockEntry } from "./types.ts"
+import { lockKey, parseLock, type Lock, type LockEntry, type ResolvedSpec } from "./types.ts"
 import type { CostUnit } from "./provider.ts"
 
 /**
@@ -160,6 +160,28 @@ export function upsert(lock: Lock, key: string, patch: Partial<LockEntry>): Lock
   }
   dirty.set(key, { ...(dirty.get(key) ?? {}), ...patch })
   return next
+}
+
+/**
+ * Moves every entry recorded under a spec's legacy hash (provider options
+ * hashed in the order they were written) to its current, key-sorted hash.
+ * The request behind the entry is unchanged, so it is current, not stale.
+ * The change goes through `upsert`, so it reaches disk with the next save
+ * and is a no-op from then on. Returns how many entries moved.
+ */
+export function adoptCurrentSpecHashes(
+  lock: Lock,
+  specs: Pick<ResolvedSpec, "styleId" | "assetId" | "specHash" | "legacySpecHash">[],
+): number {
+  let moved = 0
+  for (const spec of specs) {
+    if (!spec.legacySpecHash) continue
+    const key = lockKey(spec.styleId, spec.assetId)
+    if (lock.entries[key]?.specHash !== spec.legacySpecHash) continue
+    upsert(lock, key, { specHash: spec.specHash })
+    moved++
+  }
+  return moved
 }
 
 /**

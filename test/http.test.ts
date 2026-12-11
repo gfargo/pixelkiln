@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { backoffMs, fetchWithRetry, MAX_RETRIES, retryAfterMs, shouldRetry } from "../src/http.ts"
+import { backoffMs, failedBeforeSending, fetchWithRetry, MAX_RETRIES, retryAfterMs, shouldRetry } from "../src/http.ts"
 import { PixelLabClient } from "../src/client.ts"
 import { createProvider } from "../src/providers/registry.ts"
 import { FAKE_PNG } from "../src/providers/fake.ts"
@@ -114,6 +114,98 @@ describe("fetchWithRetry", () => {
     try {
       expect(await (await http("https://api.test/x")).text()).toBe("later")
       expect(calls).toBe(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+/** The shape Node's fetch throws when the socket fails: a TypeError wrapping the system error. */
+function socketError(code: string): TypeError {
+  return new TypeError("fetch failed", { cause: Object.assign(new Error(`connect ${code}`), { code }) })
+}
+
+/**
+ * A request that starts paid work must not be sent again once the provider
+ * may have accepted it: a 5xx, a reset, or our own timeout can all come back
+ * after the job was billed.
+ */
+describe("non-idempotent requests", () => {
+  it("are not resent after a 5xx", async () => {
+    for (const status of [500, 502, 503, 504, 408]) {
+      const request = vi.fn(async () => reply(status))
+      const http = fetchWithRetry(request as unknown as typeof fetch, { sleep: instant })
+      const res = await http("https://api.test/paid", { method: "POST", body: "{}", idempotent: false })
+      expect(res.status).toBe(status)
+      expect(request).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it("are not resent after our own timeout or a reset mid-request", async () => {
+    for (const error of [
+      new DOMException("The operation was aborted due to timeout", "TimeoutError"),
+      socketError("ECONNRESET"),
+      socketError("UND_ERR_SOCKET"),
+      new TypeError("fetch failed"),
+    ]) {
+      const request = vi.fn(async () => { throw error })
+      const http = fetchWithRetry(request as unknown as typeof fetch, { sleep: instant, idempotent: false })
+      await expect(http("https://api.test/paid", { method: "POST" })).rejects.toBe(error)
+      expect(request).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it("are still resent after a 429 or a connection that never opened", async () => {
+    for (const first of [() => reply(429, "", { "retry-after": "0" }), () => { throw socketError("ECONNREFUSED") }, () => { throw socketError("ENOTFOUND") }]) {
+      let calls = 0
+      const request = vi.fn(async () => (++calls === 1 ? first() : reply(200, "accepted")))
+      const http = fetchWithRetry(request as unknown as typeof fetch, { sleep: instant })
+      const res = await http("https://api.test/paid", { method: "POST", idempotent: false })
+      expect(await res.text()).toBe("accepted")
+      expect(request).toHaveBeenCalledTimes(2)
+    }
+  })
+
+  it("recognise a refused connection only when every attempt was refused", () => {
+    expect(failedBeforeSending(socketError("ECONNREFUSED"))).toBe(true)
+    expect(failedBeforeSending(socketError("EAI_AGAIN"))).toBe(true)
+    const refused = Object.assign(new Error("refused"), { code: "ECONNREFUSED" })
+    const reset = Object.assign(new Error("reset"), { code: "ECONNRESET" })
+    expect(failedBeforeSending(new TypeError("fetch failed", { cause: new AggregateError([refused, refused]) }))).toBe(true)
+    expect(failedBeforeSending(new TypeError("fetch failed", { cause: new AggregateError([refused, reset]) }))).toBe(false)
+    expect(failedBeforeSending(new DOMException("timeout", "TimeoutError"))).toBe(false)
+    expect(failedBeforeSending(undefined)).toBe(false)
+  })
+
+  it("let a per-call flag override the client default", async () => {
+    const request = vi.fn(async () => reply(503))
+    const http = fetchWithRetry(request as unknown as typeof fetch, { sleep: instant, retries: 1, idempotent: false })
+    expect((await http("https://api.test/free", { idempotent: true })).status).toBe(503)
+    expect(request).toHaveBeenCalledTimes(2)
+  })
+
+  it("PixelLab sends a paid POST once on a 5xx", async () => {
+    const request = vi.fn(async () => reply(503, "busy"))
+    vi.stubGlobal("fetch", request)
+    try {
+      const client = new PixelLabClient("key")
+      await expect(client.createImagePixflux({ description: "a sword", width: 32, height: 32 })).rejects.toThrow(/503/)
+      expect(request).toHaveBeenCalledTimes(1)
+      expect((request.mock.calls[0] as unknown as [string, RequestInit])[1].method).toBe("POST")
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it("PixelLab resends a paid POST refused with a 429", async () => {
+    let calls = 0
+    const request = vi.fn(async () => (++calls === 1
+      ? reply(429, "", { "retry-after": "0" })
+      : new Response(JSON.stringify({ image: { type: "base64", base64: FAKE_PNG.toString("base64") }, usage: { type: "usd", usd: 0.01 } }), { status: 200 })))
+    vi.stubGlobal("fetch", request)
+    try {
+      await new PixelLabClient("key").createImagePixflux({ description: "a sword", width: 32, height: 32 })
+      expect(request).toHaveBeenCalledTimes(2)
     } finally {
       vi.unstubAllGlobals()
     }

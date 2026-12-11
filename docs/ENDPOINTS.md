@@ -921,7 +921,9 @@ otherwise.
 
 **Errors.** 400 is a request to change (the detail says what), 402 means
 insufficient credits, 429 too many concurrent jobs, and 503 the renderer is
-busy. The shared HTTP policy retries 429 and 503 with backoff.
+busy. The shared HTTP policy retries a 429 with backoff. A 503 is not
+resent, because this POST starts paid work and the job may already be
+accepted; the asset fails and the next run picks it up.
 
 **Cost** (generations), quoted at submit and charged on delivery: the quote,
 or more when the effect took much longer (the overrun past 25% of the

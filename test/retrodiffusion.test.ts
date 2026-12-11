@@ -118,6 +118,23 @@ describe("Retro Diffusion provider", () => {
     expect(bodies.at(-1)).toMatchObject({ prompt_style: "rd_plus__environment", tile_x: true, remove_bg: true })
   })
 
+  it("sends a paid inference once when the reply is a 5xx, but retries the free quote", async () => {
+    process.env.RD_API_KEY = "rdpk-test"
+    let quotes = 0
+    let paid = 0
+    vi.stubGlobal("fetch", vi.fn(async (_input, init) => {
+      const body = JSON.parse(String(init?.body))
+      if (body.check_cost) return ++quotes === 1 ? json({}, 429) : json({ balance_cost: 0.06 })
+      paid++
+      return json({ detail: "upstream timeout" }, 504)
+    }))
+    const { spec } = await project({ numImages: 1 })
+    const provider = createProvider("retrodiffusion", "online")
+    await expect(provider.submit(spec, [])).rejects.toThrow(/504/)
+    expect(quotes).toBe(2)
+    expect(paid).toBe(1)
+  })
+
   it("accepts the maximum still batch and rejects the first value above it", async () => {
     const { spec } = await project({ numImages: 16 })
     expect(spec).toMatchObject({ candidates: 16, costUnit: "usd" })

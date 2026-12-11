@@ -3521,6 +3521,12 @@ export interface ResolvedSpec {
   source?: string
   tags: string[]
   specHash: string
+  /**
+   * The hash older releases recorded for this same spec, when it differs:
+   * they hashed provider options in the order they were written. A lock
+   * entry under it is current and is moved to `specHash` on the next save.
+   */
+  legacySpecHash?: string
   cost: number
   costUnit: import("./provider.ts").CostUnit
   candidates: number

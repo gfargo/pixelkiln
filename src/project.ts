@@ -1,6 +1,6 @@
 import path from "node:path"
 import { loadEnvFiles } from "./env.ts"
-import { loadLock, saveLock } from "./lock.ts"
+import { adoptCurrentSpecHashes, loadLock, saveLock } from "./lock.ts"
 import { loadManifest, resolveSpecs, type InvalidManifestEntry, type LoadedManifest } from "./manifest.ts"
 import { normalizeLockOutputPaths } from "./outputs.ts"
 import { buildPlan, type Plan } from "./pipeline/plan.ts"
@@ -88,6 +88,7 @@ export async function openProject(
   if (unresolved.length) loaded = { ...loaded, invalid: [...(loaded.invalid ?? []), ...unresolved] }
   const lock = await loadLock(lockPath)
   normalizeLockOutputPaths(lock, specs)
+  adoptCurrentSpecHashes(lock, specs)
 
   const adapters = new Map<string, Provider>()
   return {

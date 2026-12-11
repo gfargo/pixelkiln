@@ -69,15 +69,36 @@ export function accountProviderId(manifest: Manifest, requested: string | undefi
   return providers[0] ?? manifest.provider
 }
 
-export function budgetsForPlan(plan: Plan, args: Args): Map<string, number | undefined> {
-  const providerIds = new Set(plan.groups.map((group) => group.provider))
-  const keyed = Object.entries(args.providerBudgets)
-  for (const [provider] of keyed) {
-    if (!providerIds.has(provider)) {
-      throw new BudgetError(
-        `Budget names provider "${provider}", but this run has work only for ` +
-          `${[...providerIds].join(", ") || "no providers"}.`,
-      )
+export interface BudgetsForPlanOptions {
+  /**
+   * The plan covers the whole run, so a keyed budget naming a provider with
+   * no work in it is a mistake (a typo, or the wrong manifest) worth stopping
+   * for. True for `gen`'s first wave and for submit. A later wave, or a
+   * one-asset reroll, sees only part of the run: the other provider's work
+   * is done or not yet unblocked, and its budget is simply not needed now.
+   */
+  wholeRun?: boolean
+}
+
+export function budgetsForPlan(
+  plan: Plan,
+  args: Args,
+  opts: BudgetsForPlanOptions = {},
+): Map<string, number | undefined> {
+  if (opts.wholeRun ?? true) {
+    // Work waiting on an input this run produces first is still this run's
+    // work, so a blocked item counts for its provider.
+    const providerIds = new Set([
+      ...plan.groups.map((group) => group.provider),
+      ...plan.items.filter((item) => item.state === "blocked").map((item) => item.spec.provider),
+    ])
+    for (const provider of Object.keys(args.providerBudgets)) {
+      if (!providerIds.has(provider)) {
+        throw new BudgetError(
+          `Budget names provider "${provider}", but this run has work only for ` +
+            `${[...providerIds].sort().join(", ") || "no providers"}.`,
+        )
+      }
     }
   }
   if (plan.groups.length > 1 && args.budget !== undefined) {
@@ -86,17 +107,21 @@ export function budgetsForPlan(plan: Plan, args: Args): Map<string, number | und
         "--budget pixellab=40 --budget retrodiffusion=1.25.",
     )
   }
+  // Keyed budgets cover only the providers they name. Paid work for any other
+  // provider, alone in a later wave or beside another, has no ceiling at all.
+  const keyed = Object.keys(args.providerBudgets).length > 0
   const out = new Map<string, number | undefined>()
   for (const group of plan.groups) {
     const ceiling = args.providerBudgets[group.provider]
     if (
-      plan.groups.length > 1 &&
+      (plan.groups.length > 1 || keyed) &&
       group.costUnit !== "free" &&
       group.cost > 0 &&
       ceiling === undefined
     ) {
       throw new BudgetError(
-        `Mixed-provider run is missing --budget ${group.provider}=<amount> for ` +
+        `${plan.groups.length > 1 ? "Mixed-provider run" : "This run"} is missing ` +
+          `--budget ${group.provider}=<amount> for ` +
           `${formatCost(group.costUnit, group.cost)} of planned work.`,
       )
     }

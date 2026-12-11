@@ -71,7 +71,7 @@ async function runLifecycle(args: Args, wave: number, spent: Map<string, number>
     if (plan.actionable.length) {
       let budgets: Map<string, number | undefined>
       try {
-        budgets = budgetsForPlan(plan, remainingBudgets(args, spent))
+        budgets = budgetsForPlan(plan, remainingBudgets(args, spent), { wholeRun: wave === 1 })
       } catch (err) {
         // Earlier waves' work is saved; this one waits for a budget of its own.
         if (wave > 1 && err instanceof BudgetError) {
@@ -220,7 +220,7 @@ async function runLifecycle(args: Args, wave: number, spent: Map<string, number>
           if (!spec) throw new Error(`${key} is not part of this run`)
           const plan = await buildPlan([spec], lock, { force: true })
           if (!plan.actionable.length) throw new Error(`${key} cannot be regenerated: ${plan.items[0]?.reason ?? "not actionable"}`)
-          const budgets = budgetsForPlan(plan, remainingBudgets(args, spent))
+          const budgets = budgetsForPlan(plan, remainingBudgets(args, spent), { wholeRun: false })
           for (const group of plan.groups) {
             const ceiling = budgets.get(group.provider)
             if (ceiling !== undefined && group.cost > ceiling) {

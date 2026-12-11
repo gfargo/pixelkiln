@@ -7,16 +7,22 @@ import { FakeProvider } from "../src/providers/fake.ts"
 import { registerProvider } from "../src/providers/registry.ts"
 import { parseArgs } from "../src/cli/args.ts"
 import { runGenerate } from "../src/cli/commands/generate.ts"
+import { budgetsForPlan } from "../src/cli/project.ts"
 import { openProject } from "../src/project.ts"
 import type { Provider } from "../src/provider.ts"
+import type { Plan } from "../src/pipeline/plan.ts"
+import { BudgetError } from "../src/errors.ts"
 
 const PROVIDER = "waves-fake"
+const OTHER = "waves-fake-other"
 let fake: FakeProvider
+let other: FakeProvider
 let dir: string
 let quiet: ReturnType<typeof vi.spyOn>
 
 beforeAll(() => {
   registerProvider({ id: PROVIDER, create: () => fake as Provider })
+  registerProvider({ id: OTHER, create: () => other as Provider })
 })
 const namedFake = (opts: ConstructorParameters<typeof FakeProvider>[0] = {}) => {
   const provider = new FakeProvider({ candidates: 1, ...opts })
@@ -26,6 +32,8 @@ const namedFake = (opts: ConstructorParameters<typeof FakeProvider>[0] = {}) => 
 
 beforeEach(async () => {
   fake = namedFake()
+  other = new FakeProvider({ candidates: 1 })
+  Object.defineProperty(other, "id", { value: OTHER })
   dir = await mkdtemp(path.join(tmpdir(), "pixelkiln-waves-"))
   quiet = vi.spyOn(console, "log").mockImplementation(() => {})
 })
@@ -146,6 +154,33 @@ describe("gen waves", () => {
     expect((await (await openProject(manifestPath, { env: false })).plan()).items.every((i) => i.state === "ok")).toBe(true)
   })
 
+  // Wave 2 has work for one provider only; the other's keyed budget is not
+  // a mistake there, just not needed, and must not stop the run.
+  it("carries a mixed-provider run past a wave that needs only one provider", async () => {
+    const manifestPath = path.join(dir, "pixelkiln.manifest.json")
+    await writeFile(manifestPath, JSON.stringify({
+      name: "mixed-waves",
+      provider: PROVIDER,
+      styles: {
+        base: { generator: "map", outDir: "out" },
+        props: { generator: "map", outDir: "out/props", provider: OTHER },
+      },
+      assets: {
+        hero: { prompt: "a hero", width: 32, height: 32, styles: ["base"] },
+        "hero.armored": { prompt: "in armor", width: 32, height: 32, styles: ["base"], revision: { mode: "image-to-image", from: "hero" } },
+        crate: { prompt: "a crate", width: 32, height: 32, styles: ["props"] },
+      },
+    }))
+    await gen(manifestPath, "--budget", `${PROVIDER}=10`, "--budget", `${OTHER}=10`)
+    const out = lines()
+    expect(out).not.toContain("stopping before wave 2")
+    expect(out).toContain("wave 2: 1 asset(s) became actionable")
+    expect(fake.submissions.map((s) => s.assetId)).toEqual(["hero", "hero.armored"])
+    expect(other.submissions.map((s) => s.assetId)).toEqual(["crate"])
+    const plan = await (await openProject(manifestPath, { env: false })).plan()
+    expect(plan.items.every((i) => i.state === "ok")).toBe(true)
+  })
+
   it("does not loop when a wave fails", async () => {
     const manifestPath = await chainedProject()
     fake = namedFake({ failAssets: new Set(["hero"]) })
@@ -153,5 +188,40 @@ describe("gen waves", () => {
     expect(fake.submissions.map((s) => s.assetId)).toEqual(["hero"])
     expect(lines()).not.toContain("wave 2")
     expect(process.exitCode).toBe(1)
+  })
+})
+
+describe("budgetsForPlan", () => {
+  const group = (provider: string, cost = 2) => ({ provider, costUnit: "generations" as const, cost, candidates: 1, actionable: [] })
+  const plan = (groups: ReturnType<typeof group>[], blocked: string[] = []): Plan => ({
+    items: blocked.map((provider) => ({ state: "blocked", spec: { provider } })),
+    actionable: [],
+    groups,
+    cost: null,
+    costUnit: null,
+    candidates: 0,
+  }) as unknown as Plan
+  const keyed = parseArgs(["gen", "--budget", "pixellab=40", "--budget", "retrodiffusion=1.25"])
+
+  it("rejects a keyed budget for a provider the whole run never uses", () => {
+    expect(() => budgetsForPlan(plan([group("pixellab")]), keyed)).toThrow(BudgetError)
+    expect(() => budgetsForPlan(plan([group("pixellab")]), keyed)).toThrow(/names provider "retrodiffusion"/)
+  })
+
+  it("counts work blocked on this run's own output as the provider's work", () => {
+    expect(budgetsForPlan(plan([group("pixellab")], ["retrodiffusion"]), keyed).get("pixellab")).toBe(40)
+  })
+
+  it("accepts the unused provider's budget in a later wave", () => {
+    const budgets = budgetsForPlan(plan([group("pixellab")]), keyed, { wholeRun: false })
+    expect([...budgets]).toEqual([["pixellab", 40]])
+  })
+
+  it("still refuses paid work for a provider no keyed budget covers", () => {
+    const only = parseArgs(["gen", "--budget", "pixellab=40"])
+    expect(() => budgetsForPlan(plan([group("retrodiffusion")]), only, { wholeRun: false }))
+      .toThrow(/missing --budget retrodiffusion=<amount>/)
+    expect(() => budgetsForPlan(plan([group("pixellab"), group("retrodiffusion")]), only, { wholeRun: false }))
+      .toThrow(/Mixed-provider run is missing --budget retrodiffusion/)
   })
 })

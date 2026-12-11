@@ -266,4 +266,41 @@ describe("purge", () => {
     expect(provider.deleted.sort()).toEqual(["char-bad", "obj-1"])
     expect(provider.characters.has("char-good")).toBe(true)
   })
+
+  // A discard tag is an old triage decision. A lockfile that claims the
+  // object now (a retired generation `restore --generation` needs, or
+  // another project's art) wins, and the object is left alone.
+  it("skips and reports tagged items a lockfile still claims", async () => {
+    const manifestPath = path.join(dir, "pixelkiln.manifest.json")
+    await writeFile(manifestPath, JSON.stringify({ name: "purge", provider: "fake", styles: { cast: { generator: "character", outDir: "art" } }, assets: {} }))
+    const outputs = [{ path: "a.png", sha256: "a".repeat(64) }]
+    const lockEntry = (objectId: string, history: unknown[] = []) => ({
+      styleId: "cast", assetId: "a", specHash: "h", generator: "1dir", prompt: "p", width: 64, height: 64,
+      status: "downloaded", jobId: null, objectId, outputs, provider: "fake", history,
+    })
+    await writeFile(path.join(dir, "pixelkiln.lock.json"), JSON.stringify({ version: 2, entries: {
+      "cast/a": lockEntry("obj-live", [{
+        specHash: "h0", generator: "1dir", prompt: "p", width: 64, height: 64,
+        objectId: "obj-retired", jobId: "char-retired#walk", outputs, provider: "fake", retiredAt: "2026-01-01T00:00:00Z",
+      }]),
+    } }))
+    const sibling = path.join(dir, "sibling.lock.json")
+    await writeFile(sibling, JSON.stringify({ version: 2, entries: { "cast/b": lockEntry("obj-sibling") } }))
+    provider.seed({ id: "obj-retired", prompt: "a retired take", tags: ["pixelkiln:discard"] })
+    provider.seed({ id: "obj-sibling", prompt: "another project's", tags: ["pixelkiln:discard"] })
+    provider.seed({ id: "obj-junk", prompt: "a reject", tags: ["pixelkiln:discard"] })
+    provider.characters.set("char-retired", character("char-retired", { tags: ["pixelkiln:discard"] }))
+    const logs: string[] = []
+    const spy = vi.spyOn(console, "log").mockImplementation((m?: unknown) => { logs.push(String(m)) })
+    try {
+      await runPurge(parseArgs(["purge", "--manifest", manifestPath, "--claims", sibling, "--yes"]))
+    } finally {
+      spy.mockRestore()
+    }
+    expect(provider.deleted).toEqual(["obj-junk"])
+    const out = logs.join("\n")
+    expect(out).toMatch(/3 tagged item\(s\) skipped: a lockfile claims them/)
+    for (const id of ["obj-retired", "obj-sibling", "char-retired"]) expect(out).toContain(id)
+    expect(out).toMatch(/1 object\(s\) tagged for discard/)
+  })
 })

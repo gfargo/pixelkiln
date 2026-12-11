@@ -341,6 +341,13 @@ times with `Retry-After` honoured, and every attempt has its own timeout.
 Connectivity checks opt out so `doctor` reports an unreachable server at
 once. A 4xx is never retried.
 
+A request that starts paid work is marked `idempotent: false`: every PixelLab
+POST, Retro Diffusion's `POST /inferences`, and Scenario's generate call. A
+timeout, a reset, or a 5xx can come back after the provider accepted and
+billed the job, so those calls are resent only after a 429 or a connection
+that never opened (refused, unresolvable, unreachable). Polling, downloads,
+free quotes, and other reads keep the full policy.
+
 `PixelLabProvider` is production and live-tested. `RetroDiffusionProvider` is
 an experimental still, tileset, and animation adapter. Authenticated RD Fast
 and RD Plus single-candidate still lifecycles have passed end to end. Its
