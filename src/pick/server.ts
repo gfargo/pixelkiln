@@ -436,7 +436,8 @@ export type RerollAsset = (key: string) => Promise<void>
 export interface ReviewHost {
   groups(): SheetGroup[]
   assets: Map<string, { path: string; contentType: string }>
-  html(): string
+  /** The page; `applyHeaders` carries the review server's session token. */
+  html(options?: Pick<RenderSheetOptions, "applyHeaders">): string
   apply(body: unknown): Promise<PickResult>
   handleRequest(method: string, url: string, body: unknown): Promise<{ status: number; body: unknown } | undefined>
   /** Settles once every reroll started so far has finished (for tests and shutdown). */
@@ -537,7 +538,12 @@ export function createReviewHost(
   return {
     groups: () => groups,
     assets,
-    html: () => renderSheet(groups, { sessionUrl: "/session", stateUrl: "/state", rerollUrl: opts.reroll ? "/reroll" : undefined }),
+    html: (options) => renderSheet(groups, {
+      ...options,
+      sessionUrl: "/session",
+      stateUrl: "/state",
+      rerollUrl: opts.reroll ? "/reroll" : undefined,
+    }),
     async apply(body) {
       if ([...rerolls.values()].some((r) => r.state === "running")) {
         throw new Error("a reroll is still running; apply once it is back")
@@ -655,7 +661,7 @@ export async function runPicker(
   })
 
   const served = await serveReviewPage<PickResult>({
-    html: host.html,
+    html: ({ session, sessionHeader }) => host.html({ applyHeaders: { [sessionHeader]: session } }),
     port: opts.port,
     open: opts.open,
     onProgress: log,

@@ -17,6 +17,7 @@ import { runSalvage } from "../src/pick/salvage-server.ts"
 import { loadManifest } from "../src/manifest.ts"
 import { FakeProvider } from "../src/providers/fake.ts"
 import type { Lock, Manifest, Style } from "../src/types.ts"
+import { reviewHeaders } from "./fixtures/review-client.ts"
 
 let dir: string
 beforeEach(async () => {
@@ -398,7 +399,7 @@ describe("runSalvage", () => {
     await vi.waitFor(() => expect(url).not.toBe(""))
     const res = await fetch(url + "apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await reviewHeaders(url),
       body: JSON.stringify({ decisions: [{ id: "obj-1", action: "import" }] }),
     })
     expect(res.ok).toBe(true)
@@ -447,7 +448,7 @@ describe("runSalvage", () => {
     await vi.waitFor(() => expect(url).not.toBe(""))
     await fetch(url + "apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await reviewHeaders(url),
       body: JSON.stringify({ decisions: [{ id: "signed-object", action: "import" }] }),
     })
     expect((await salvaged).imported).toBe(1)
@@ -491,7 +492,7 @@ describe("runSalvage", () => {
 
     await fetch(url + "apply", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: await reviewHeaders(url),
       body: JSON.stringify({ decisions: [] }),
     })
     await salvaged

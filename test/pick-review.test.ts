@@ -10,6 +10,7 @@ import { poll } from "../src/pipeline/poll.ts"
 import { runPicker, type PickResult, type RerollAsset } from "../src/pick/server.ts"
 import { loadReviewState, reviewStatePathFor } from "../src/pick/candidates.ts"
 import { lockKey, type Lock, type ResolvedSpec } from "../src/types.ts"
+import { reviewHeaders } from "./fixtures/review-client.ts"
 
 let dir: string
 let lockPath: string
@@ -52,8 +53,9 @@ async function serve(provider: FakeProvider, lock: Lock, opts: Parameters<typeof
   let url = ""
   const done = runPicker(provider, lock, lockPath, { open: false, ...opts, onReady: (ready) => (url = ready.url) })
   await vi.waitFor(() => expect(url).not.toBe(""))
+  const page = await reviewHeaders(url)
   const post = (route: string, body: unknown, headers: Record<string, string> = {}) =>
-    fetch(url + route, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) })
+    fetch(url + route, { method: "POST", headers: { ...page, ...headers }, body: JSON.stringify(body) })
   const session = async () => (await fetch(url + "session")).json() as Promise<{
     groups: { key: string; reviewObjectId: string; frameUrls: string[] }[]
     state: Record<string, { chosen: number | null; flagged: number[]; later: boolean }>

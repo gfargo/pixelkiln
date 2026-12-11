@@ -1,6 +1,7 @@
 import { createServer } from "node:http"
 import { readFile } from "node:fs/promises"
 import { openExternal } from "../open.ts"
+import { MISDIRECTED, SESSION_HEADER, hostIsLoopback, mintSessionToken, sessionMatches, writeIsSameOrigin } from "../local-server.ts"
 
 /**
  * The HTTP plumbing shared by every local review page (`pick`, `salvage`):
@@ -17,10 +18,22 @@ import { openExternal } from "../open.ts"
  *
  * Deliberately NOT a full framework: one page, one apply endpoint, one round
  * trip. Anything needing more should not reach for this.
+ *
+ * Every request must name the server as 127.0.0.1 or localhost on its own
+ * port, and every POST must come from that origin and carry the session token
+ * minted at startup, which only the served page knows. `html` receives that
+ * token and must send it in the `X-Pixelkiln-Session` header on its writes.
  */
+export interface ReviewPageContext {
+  /** This server run's session token; the page sends it on every POST. */
+  session: string
+  /** The header to send it in. */
+  sessionHeader: typeof SESSION_HEADER
+}
+
 export interface ReviewServerOptions<TResult> {
-  /** The full HTML document served at GET /, or a function that renders it per request. */
-  html: string | (() => string)
+  /** Renders the full HTML document served at GET /, given the session the page must present. */
+  html: (context: ReviewPageContext) => string
   /** Parses the POSTed decisions and performs them. Only closes the server
    *  on success; a thrown error leaves the page free to retry. */
   handleApply: (body: unknown) => Promise<TResult>
@@ -35,7 +48,7 @@ export interface ReviewServerOptions<TResult> {
   /**
    * Extra JSON routes (the pick page's state and reroll endpoints). Return
    * undefined to fall through to the built-in routes. A POST body is parsed
-   * JSON, held to the same origin, type and size checks as `/apply`.
+   * JSON, held to the same origin, session, type and size checks as `/apply`.
    */
   handleRequest?: (method: string, url: string, body: unknown) => Promise<{ status: number; body: unknown } | undefined>
 }
@@ -43,11 +56,16 @@ export interface ReviewServerOptions<TResult> {
 async function readJsonBody(
   req: import("node:http").IncomingMessage,
   res: import("node:http").ServerResponse,
+  session: string,
 ): Promise<{ ok: true; body: unknown } | { ok: false }> {
-  const expectedOrigin = req.headers.host ? `http://${req.headers.host}` : null
-  if (req.headers.origin && req.headers.origin !== expectedOrigin) {
+  if (!writeIsSameOrigin(req)) {
     res.writeHead(403, { "Content-Type": "text/plain" })
     res.end("cross-origin review submissions are not allowed")
+    return { ok: false }
+  }
+  if (!sessionMatches(req, session)) {
+    res.writeHead(403, { "Content-Type": "text/plain" })
+    res.end("missing or stale review session; reload the page")
     return { ok: false }
   }
   if (!req.headers["content-type"]?.toLowerCase().startsWith("application/json")) {
@@ -72,9 +90,16 @@ async function readJsonBody(
 
 export function serveReviewPage<TResult>(opts: ReviewServerOptions<TResult>): Promise<TResult> {
   const log = opts.onProgress ?? (() => {})
+  const session = mintSessionToken()
 
   return new Promise<TResult>((resolve, reject) => {
     const server = createServer(async (req, res) => {
+      if (!hostIsLoopback(req)) {
+        res.writeHead(MISDIRECTED.status, { "Content-Type": "text/plain" })
+        res.end(MISDIRECTED.message)
+        return
+      }
+
       if (req.method === "GET" && req.url && opts.assets?.has(req.url)) {
         try {
           const asset = opts.assets.get(req.url)!
@@ -95,8 +120,8 @@ export function serveReviewPage<TResult>(opts: ReviewServerOptions<TResult>): Pr
       }
 
       if (req.method === "GET" && (req.url === "/" || req.url?.startsWith("/?"))) {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
-        res.end(typeof opts.html === "function" ? opts.html() : opts.html)
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" })
+        res.end(opts.html({ session, sessionHeader: SESSION_HEADER }))
         return
       }
 
@@ -104,7 +129,7 @@ export function serveReviewPage<TResult>(opts: ReviewServerOptions<TResult>): Pr
         try {
           let body: unknown = undefined
           if (req.method === "POST") {
-            const parsed = await readJsonBody(req, res)
+            const parsed = await readJsonBody(req, res, session)
             if (!parsed.ok) return
             body = parsed.body
           }
@@ -123,7 +148,7 @@ export function serveReviewPage<TResult>(opts: ReviewServerOptions<TResult>): Pr
 
       if (req.method === "POST" && req.url === "/apply") {
         try {
-          const parsed = await readJsonBody(req, res)
+          const parsed = await readJsonBody(req, res, session)
           if (!parsed.ok) return
           const result = await opts.handleApply(parsed.body)
           res.writeHead(200, { "Content-Type": "application/json" })

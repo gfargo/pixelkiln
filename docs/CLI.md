@@ -256,6 +256,14 @@ The live localhost URL is progress, not piped command output. In a terminal it
 prints normally; when stdout is piped, PixelKiln sends it to stderr immediately
 so commands such as `pixelkiln pick | tail -20` cannot hide it until review ends.
 
+The review server answers only to `127.0.0.1` and `localhost` on the port it
+listens on; a request addressed to any other name, such as a LAN address or a
+custom hostname pointed at the machine, gets `421 Misdirected Request`. Open
+the printed URL, or the same port under `localhost`. Every write the page makes
+(saving a choice, rerolling, applying) must come from the page's own origin and
+carry a session token minted when the server started, which only the served
+page knows. `salvage` serves its page the same way.
+
 ### `fetch`
 
 Download completed or selected outputs, validate complete PNG or GIF structure,
@@ -453,7 +461,9 @@ discard only tags an object. Unclaimed characters are reviewed too, one card per
 base and its states, in the manifest's `character` styles; importing one writes
 its base, states, and loops and adopts them (see
 [Recovery](./RECOVERY.md#characters)). Pass `--provider` when the manifest uses
-more than one provider.
+more than one provider. The triage page is served under the same rules as
+[`pick`](#pick)'s: only to `127.0.0.1` or `localhost` on its own port, and
+**Apply** must come from the page with its session token.
 
 ### `purge`
 
@@ -711,8 +721,10 @@ in the hash (`#style/asset`), so a link lands on the same view. A render shows
 up to 600 cards before offering the rest, which keeps very large projects
 responsive. **Refresh** re-reads the manifest, lockfile, and disk, so the page
 can stay open while `gen` runs in another terminal. The server binds to
-localhost, serves only the files the current snapshot names, never contacts a
-provider, and never writes anything. Stop it with Ctrl+C. See the
+localhost and answers only to `127.0.0.1` or `localhost` on its own port (a
+request under any other host name gets `421 Misdirected Request`), serves only
+the files the current snapshot names, never contacts a provider, and never
+writes anything. Stop it with Ctrl+C. See the
 [Getting started guide](GETTING_STARTED.md#start-a-new-project) for a
 screenshot. A `.glb` under a style's output folder is listed too, as a
 [3D model](#3d-models-look-at-one-paint-its-textures-open-it-in-blender).
@@ -814,8 +826,9 @@ page immediately report the asset `stale` or `missing` with its estimate, and
 generation still goes through `pixelkiln gen` with its budget and confirmation.
 The write is refused when the manifest changed on disk since the page loaded,
 and a result the manifest loader would reject never lands. Edits are accepted
-only from the page itself: the request must come from the gallery's own origin
-and carry a session token minted when the server started. Without `--edit`
+only from the page itself: the request must carry the gallery's own origin
+(`http://127.0.0.1:<port>` or `http://localhost:<port>`) and a session token
+minted when the server started. Without `--edit`
 the gallery has no write route at all.
 
 ```bash
