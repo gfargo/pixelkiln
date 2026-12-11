@@ -1880,17 +1880,28 @@ export async function resolveSpecs(
     if (growers.length) loop.character.canvasWaitsFor = growers.map((spec) => ({ assetId: spec.assetId, spec }))
   }
 
-  const byOutput = new Map<string, string>()
+  // Every file a spec will write is claimed, member files of a set included,
+  // and compared case-folded: `Hero` and `hero` are one file on the default
+  // macOS and Windows filesystems, and a set's `knight-south.png` is the same
+  // file as an asset named `knight-south`.
+  const byOutput = new Map<string, { owner: string; file: string }>()
   const claimOutput = (file: string, owner: string) => {
-    const existing = byOutput.get(file)
-    if (existing) {
-      throw new Error(`Output collision: ${existing} and ${owner} both resolve to ${file}`)
+    const folded = path.normalize(file).normalize("NFC").toLowerCase()
+    const existing = byOutput.get(folded)
+    if (existing && existing.owner !== owner) {
+      const same = existing.file === file
+      throw new ProjectError(
+        `Output collision: ${existing.owner} and ${owner} both resolve to ` +
+          (same ? file : `${existing.file} and ${file}, which differ only in case`),
+        { hint: "give one of the assets a different id, outDir, or out path" },
+      )
     }
-    byOutput.set(file, owner)
+    if (!existing) byOutput.set(folded, { owner, file })
   }
   for (const spec of specs) {
     const key = `${spec.styleId}/${spec.assetId}`
     claimOutput(spec.outFile, key)
+    for (const member of knownMemberFiles(spec)) claimOutput(member, key)
     if (spec.quality) {
       if (spec.generator === "frames") {
         const frameInputs = Object.values(spec.providerInputs ?? {}).find(Array.isArray)
@@ -1915,6 +1926,30 @@ export async function resolveSpecs(
   }
 
   return specs
+}
+
+/**
+ * The member files a multi-output spec is known to write before anything is
+ * generated: a character base's, state's, or equipment item's rotations, one
+ * per declared direction, and a ComfyUI frame set's numbered frames. Other
+ * sets name their members after what the provider returns, so only their
+ * `outFile` can be claimed up front.
+ */
+function knownMemberFiles(spec: ResolvedSpec): string[] {
+  const kind = spec.character?.kind
+  if (spec.generator === "character" && (kind === "base" || kind === "state" || kind === "equipment")) {
+    const directions = characterDirections(spec.character!.directions)
+    return directions.map((direction, index) =>
+      memberPath(spec.outFile, direction, index, directions.length, MediaType.PNG))
+  }
+  if (spec.generator === "frames") {
+    const frameInputs = Object.values(spec.providerInputs ?? {}).find(Array.isArray)
+    const count = frameInputs?.length ?? 0
+    if (count < 2) return []
+    return Array.from({ length: count }, (_, index) =>
+      memberPath(spec.outFile, `frame-${String(index).padStart(2, "0")}`, index, count, MediaType.PNG))
+  }
+  return []
 }
 
 function pngPath(file: string): string {
