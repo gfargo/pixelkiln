@@ -697,15 +697,40 @@ export async function applyManifestEdit(
   manifestPath: string,
   edit: ManifestEdit,
 ): Promise<ManifestEditResult> {
-  return withCandidate<ManifestEditResult>(
-    manifestPath,
-    edit,
-    async ({ absolute, next, tmp }) => {
-      await rename(tmp, absolute)
-      return { manifestPath: absolute, sha256: sha256(next), changed: true }
-    },
-    (absolute, original) => ({ manifestPath: absolute, sha256: sha256(original), changed: false }),
+  return serializeEdits(path.resolve(manifestPath), () =>
+    withCandidate<ManifestEditResult>(
+      manifestPath,
+      edit,
+      async ({ absolute, original, next, tmp }) => {
+        // Resolving the candidate can take a while; a write that landed in
+        // the meantime (another process, or a hand edit) must not be lost.
+        if (sha256(await readFile(absolute, "utf8")) !== sha256(original)) throw new ManifestDriftError(absolute)
+        await rename(tmp, absolute)
+        return { manifestPath: absolute, sha256: sha256(next), changed: true }
+      },
+      (absolute, original) => ({ manifestPath: absolute, sha256: sha256(original), changed: false }),
+    ),
   )
+}
+
+/**
+ * Edits of one manifest run one at a time in this process. Each checks
+ * `expectedSha256`, then resolves the candidate, then renames it into place;
+ * two overlapping edits would both pass the check and the second rename
+ * would silently drop the first. Queued, the second sees the first's bytes
+ * and is refused as drift.
+ */
+const editQueues = new Map<string, Promise<unknown>>()
+
+function serializeEdits<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const previous = editQueues.get(key) ?? Promise.resolve()
+  const next = previous.catch(() => {}).then(run)
+  editQueues.set(key, next)
+  const cleanup = () => {
+    if (editQueues.get(key) === next) editQueues.delete(key)
+  }
+  void next.then(cleanup, cleanup)
+  return next
 }
 
 /** What an edit would cost to generate, before it is saved. */
