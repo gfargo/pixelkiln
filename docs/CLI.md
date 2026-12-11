@@ -11,6 +11,18 @@ path, `anchors`'s, `redraw`'s and `layer preview`'s asset id, and `skeleton-prev
 accumulate; comma-separated values work too. This strict parsing prevents a misspelled filter
 from widening a paid run.
 
+A value flag takes its value as the next word or after `=` (`--budget 5` and
+`--budget=5` are the same); a switch such as `--force` takes none. Only the
+flags documented as repeatable (`--style`, `--only`, `--frame`, `--exclude`,
+`--claims`, `--output-role`, `--palette`, `--part`, `--param`, `--tune`,
+`--element`, `--step`, `--state`, `--box`, and keyed `--budget`) may be given
+more than once; repeating any other, such as `--manifest a --manifest b`, is an
+error rather than a silent first-one-wins. A value may start with a dash
+(`--note "-fixed outline"`, `--quantize -1`) unless it is itself a known flag or
+starts with `--`, so a forgotten value never swallows the next flag. Numbers are
+plain decimals: a blank value, `0x10`, `1e3`, or `Infinity` is refused, not read
+as 0 or a surprise amount.
+
 The manifest's top-level `provider` is the default; each style may select a
 different provider. `plan`, `doctor`, and pipeline commands route the resolved
 work accordingly. The experimental `retrodiffusion` adapter supports

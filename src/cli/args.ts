@@ -267,6 +267,28 @@ const BOOL_FLAGS = [
   "--edit", "--refresh", "--no-editor", "--game-pack", "--local", "--strict", "--auto-lyrics", "--loop", "--improve", "--clear", "--keep", "--discard", "--pro", "--replace", "--custom",
 ] as const
 
+/**
+ * Value flags that may be given more than once: list filters that accumulate,
+ * free-text entries recorded in order, and provider-keyed budgets. Every
+ * other value flag takes one value, and repeating it is an error rather than
+ * a silent "first one wins".
+ */
+const REPEATABLE_FLAGS = [
+  "--style", "--only", "--frame", "--exclude", "--claims", "--output-role", "--palette", "--part", "--param", "--tune",
+  "--element", "--step", "--state", "--box", "--budget",
+] as const
+
+/**
+ * A plain decimal: optional sign, digits, optional fraction. `Number()` alone
+ * also takes "" (as 0), whitespace, hex, binary, exponents, and "Infinity",
+ * none of which anyone means as a budget or a seed.
+ */
+const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/
+
+function decimal(raw: string): number {
+  return DECIMAL.test(raw) ? Number(raw) : Number.NaN
+}
+
 export const COMMANDS = [
   "init", "plan", "hash", "doctor", "gen", "submit", "poll", "pick", "fetch", "restore", "adopt", "accept",
   "salvage", "purge", "prune", "audit", "cache", "pack", "mount", "export", "tag", "balance", "status",
@@ -478,27 +500,66 @@ export function parseArgs(argv: string[]): Args {
     if (rest[0] === subcommand) rest = rest.slice(1)
   }
 
+  // Validate, and rewrite `--flag=value` as `--flag value` so every lookup
+  // below sees one shape. A value is taken verbatim, never re-split.
+  const isValueFlag = (token: string) => (VALUE_FLAGS as readonly string[]).includes(token)
+  const isBoolFlag = (token: string) => (BOOL_FLAGS as readonly string[]).includes(token)
+  const normalized: string[] = []
+  const seen = new Map<string, string>()
   for (let i = 0; i < rest.length; i++) {
-    const token = rest[i]!
+    let token = rest[i]!
     if (!token.startsWith("-")) {
       throw new UsageError(`Unexpected argument "${token}". Options must be passed with a named flag.`)
     }
-    if ((BOOL_FLAGS as readonly string[]).includes(token)) continue
-    if ((VALUE_FLAGS as readonly string[]).includes(token)) {
-      const value = rest[i + 1]
-      // A numeric token is a value even though it starts with "-", so
-      // `--budget -5` reaches the range check and reports the real problem.
-      const looksLikeFlag = value !== undefined && value.startsWith("-") && !Number.isFinite(Number(value))
-      if (value === undefined || looksLikeFlag) {
-        throw new UsageError(`${token} needs a value.`)
+    let inline: string | undefined
+    const equals = token.indexOf("=")
+    if (token.startsWith("--") && equals > 2) {
+      const flag = token.slice(0, equals)
+      if (isBoolFlag(flag)) throw new UsageError(`${flag} takes no value; pass it on its own.`)
+      if (isValueFlag(flag)) {
+        inline = token.slice(equals + 1)
+        token = flag
       }
-      i++
+    }
+    if (isBoolFlag(token)) {
+      normalized.push(token)
       continue
     }
+    if (isValueFlag(token)) {
+      let value = inline
+      // Every lookup below finds flags by token, so a value may never be one.
+      if (value !== undefined && (isValueFlag(value) || isBoolFlag(value))) {
+        throw new UsageError(`${token} needs a value, not the flag "${value}".`)
+      }
+      if (value === undefined) {
+        value = rest[i + 1]
+        // A value may start with "-" (`--budget -5` reaches the range check,
+        // `--note "-fixed outline"` is a note), but not when it is another
+        // known flag or looks like a long option: a forgotten value must not
+        // swallow the next flag, and a misspelled flag must still be an error.
+        if (value === undefined || isValueFlag(value) || isBoolFlag(value) || value.startsWith("--")) {
+          throw new UsageError(`${token} needs a value.`)
+        }
+        i++
+      }
+      if (!(REPEATABLE_FLAGS as readonly string[]).includes(token)) {
+        const earlier = seen.get(token)
+        if (earlier !== undefined) {
+          throw new UsageError(
+            `${token} was given more than once ("${earlier}", then "${value}"); pass it once.`,
+          )
+        }
+        seen.set(token, value)
+      }
+      normalized.push(token, value)
+      continue
+    }
+    const name = equals > 2 && token.startsWith("--") ? token.slice(0, equals) : token
     throw new UsageError(
-      `Unknown flag "${token}". Known flags: ${[...VALUE_FLAGS, ...BOOL_FLAGS].join(", ")}`,
+      `Unknown flag "${name}". Known flags: ${[...VALUE_FLAGS, ...BOOL_FLAGS].join(", ")}`,
     )
   }
+  rest = normalized
 
   const get = (flag: string) => {
     const i = rest.indexOf(flag)
@@ -527,7 +588,7 @@ export function parseArgs(argv: string[]): Args {
   const rawColumns = get("--columns")
   let columns: number | undefined
   if (rawColumns !== undefined) {
-    columns = Number(rawColumns)
+    columns = decimal(rawColumns)
     // Same guard as --budget: NaN would silently fall through to the default
     // and quietly produce a differently-shaped sheet than asked for.
     if (!Number.isInteger(columns) || columns < 1 || columns > 1024) {
@@ -538,7 +599,7 @@ export function parseArgs(argv: string[]): Args {
   const rawPort = get("--port")
   let port: number | undefined
   if (rawPort !== undefined) {
-    port = Number(rawPort)
+    port = decimal(rawPort)
     if (!Number.isInteger(port) || port < 1 || port > 65_535) {
       throw new UsageError(`--port must be a whole number between 1 and 65535, got "${rawPort}"`)
     }
@@ -555,7 +616,7 @@ export function parseArgs(argv: string[]): Args {
     if (separator >= 0) {
       const providerId = rawBudget.slice(0, separator).trim()
       const rawAmount = rawBudget.slice(separator + 1).trim()
-      const amount = Number(rawAmount)
+      const amount = decimal(rawAmount)
       if (!providerId || /[=\s]/.test(providerId) || !Number.isFinite(amount) || amount < 0) {
         throw new UsageError(
           `--budget must be a non-negative number or provider=number, got "${rawBudget}".`,
@@ -567,7 +628,7 @@ export function parseArgs(argv: string[]): Args {
       providerBudgets[providerId] = amount
       continue
     }
-    const amount = Number(rawBudget)
+    const amount = decimal(rawBudget.trim())
     if (!Number.isFinite(amount) || amount < 0) {
       throw new UsageError(`--budget must be a non-negative number, got "${rawBudget}".`)
     }
@@ -595,7 +656,7 @@ export function parseArgs(argv: string[]): Args {
   ): number | undefined => {
     const raw = get(flag)
     if (raw === undefined) return undefined
-    const value = Number(raw)
+    const value = decimal(raw.trim())
     if (
       !Number.isFinite(value) ||
       value < opts.min ||
