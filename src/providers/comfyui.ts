@@ -5,6 +5,7 @@ import { sha256 } from "../hash.ts"
 import { fetchWithRetry, readCapped, type RetryInit, type RetryingFetch, type RetryOptions } from "../http.ts"
 import { MAX_DOWNLOAD_BYTES } from "../client.ts"
 import { ProviderError } from "../errors.ts"
+import { parseJsonBody, providerFailure, withSignal } from "../provider-transport.ts"
 import { MediaType } from "../media.ts"
 import { assertNoDotSegments } from "../url-path.ts"
 import type {
@@ -12,6 +13,7 @@ import type {
   JobState,
   PollContext,
   Provider,
+  ProviderCallOptions,
   ProviderInputContext,
   ProviderInputValue,
   ProviderOptionContext,
@@ -100,23 +102,43 @@ const BUILTIN_BINDINGS = new Set([
   "prompt", "width", "height", "batchSize", "seed", "sourceImage", "maskImage", "strength",
 ])
 
-class ComfyUIClient {
+/** How to reach a ComfyUI server. */
+export interface ComfyUIClientOptions {
+  /**
+   * Server root, an absolute HTTP(S) URL. Defaults to `COMFYUI_BASE_URL` as
+   * the environment holds it when the client is constructed, then
+   * `http://127.0.0.1:8188`.
+   */
+  baseUrl?: string
+  /** A `fetch`-shaped function every request goes through; the global fetch by default. */
+  fetch?: typeof fetch
+  /** Retry policy (attempts, per-attempt timeout, backoff sleep) for every request. */
+  retry?: RetryOptions
+}
+
+/** ComfyUI HTTP client used by `ComfyUIProvider`. */
+export class ComfyUIClient {
   readonly baseUrl: string
   private readonly request: RetryingFetch
+  /** Set on a view made by `withSignal`; every request carries it. */
+  private readonly signal?: AbortSignal
 
-  constructor(
-    baseUrl = process.env.COMFYUI_BASE_URL ?? DEFAULT_BASE_URL,
-    request?: typeof fetch,
-    retry?: RetryOptions,
-  ) {
-    this.baseUrl = normalizeBaseUrl(baseUrl)
-    this.request = fetchWithRetry(request, retry)
+  /** Takes the options object, or (the original form) a base URL string. */
+  constructor(options: ComfyUIClientOptions | string = {}) {
+    const opts = typeof options === "string" ? { baseUrl: options } : options
+    this.baseUrl = normalizeBaseUrl(opts.baseUrl ?? process.env.COMFYUI_BASE_URL ?? DEFAULT_BASE_URL)
+    this.request = fetchWithRetry(opts.fetch, opts.retry)
+  }
+
+  /** The same client with every request cancelled by `signal`; the original is unchanged. */
+  withSignal(signal: AbortSignal | undefined): this {
+    return withSignal(this, signal)
   }
 
   /** A connectivity check should answer fast, so it does not retry. */
   async checkConnection(): Promise<void> {
     const value = await this.json("system_stats", { retries: 0 })
-    if (!isObject(value)) throw new Error("ComfyUI returned invalid system stats")
+    if (!isObject(value)) throw new ProviderError("comfyui", "ComfyUI returned invalid system stats")
   }
 
   async submit(workflow: ComfyWorkflow): Promise<string> {
@@ -124,11 +146,12 @@ class ComfyUIClient {
       method: "POST",
       body: JSON.stringify({ prompt: workflow, client_id: randomUUID() }),
     })
-    if (!isObject(value)) throw new Error("ComfyUI returned an invalid queue response")
+    if (!isObject(value)) throw new ProviderError("comfyui", "ComfyUI returned an invalid queue response")
     const promptId = value.prompt_id
     if (typeof promptId !== "string" || !promptId) {
       const nodes = isObject(value.node_errors) ? Object.keys(value.node_errors) : []
-      throw new Error(
+      throw new ProviderError(
+        "comfyui",
         "ComfyUI did not return a prompt id" +
           (nodes.length ? `; invalid workflow node(s): ${nodes.slice(0, 8).join(", ")}` : ""),
       )
@@ -152,8 +175,14 @@ class ComfyUIClient {
     form.append("subfolder", "pixelkiln")
     form.append("overwrite", "true")
     const url = this.endpoint("upload/image")
-    const response = await this.request(url, { method: "POST", body: form })
-    const text = await response.text()
+    let response: Response
+    let text: string
+    try {
+      response = await this.request(url, { method: "POST", body: form, ...(this.signal ? { signal: this.signal } : {}) })
+      text = await response.text()
+    } catch (error) {
+      throw providerFailure("comfyui", "ComfyUI image upload", error, this.signal)
+    }
     let value: unknown = null
     try {
       value = text ? JSON.parse(text) : null
@@ -169,7 +198,7 @@ class ComfyUIClient {
       )
     }
     if (!isObject(value) || typeof value.name !== "string" || !value.name) {
-      throw new Error("ComfyUI image upload returned an invalid response")
+      throw new ProviderError("comfyui", "ComfyUI image upload returned an invalid response")
     }
     const subfolder = typeof value.subfolder === "string" ? value.subfolder : ""
     return subfolder ? `${subfolder.replace(/\/+$/, "")}/${value.name}` : value.name
@@ -190,9 +219,16 @@ class ComfyUIClient {
   async download(source: string): Promise<Buffer> {
     let target = source
     if (source.startsWith("comfyui://")) target = this.viewUrl(parseSource(source))
-    const response = await this.request(target)
-    if (!response.ok) throw new ProviderError("comfyui", `ComfyUI download failed (${response.status})`, { status: response.status })
-    return readCapped(response, MAX_DOWNLOAD_BYTES, "ComfyUI download")
+    let response: Response
+    let bytes: Buffer | null
+    try {
+      response = await this.request(target, this.signal ? { signal: this.signal } : {})
+      bytes = response.ok ? await readCapped(response, MAX_DOWNLOAD_BYTES, "ComfyUI download") : null
+    } catch (error) {
+      throw providerFailure("comfyui", "ComfyUI download", error, this.signal)
+    }
+    if (!bytes) throw new ProviderError("comfyui", `ComfyUI download failed (${response.status})`, { status: response.status })
+    return bytes
   }
 
   private endpoint(route: string): URL {
@@ -202,46 +238,63 @@ class ComfyUIClient {
 
   private async json(route: string, init: RetryInit = {}): Promise<unknown> {
     const url = this.endpoint(route)
-    const response = await this.request(url, {
-      ...init,
-      headers: {
-        ...(init.body ? { "Content-Type": "application/json" } : {}),
-        ...init.headers,
-      },
-    })
-    const text = await response.text()
+    let response: Response
+    let text: string
+    try {
+      response = await this.request(url, {
+        ...init,
+        ...(this.signal ? { signal: this.signal } : {}),
+        headers: {
+          ...(init.body ? { "Content-Type": "application/json" } : {}),
+          ...init.headers,
+        },
+      })
+      text = await response.text()
+    } catch (error) {
+      throw providerFailure("comfyui", `ComfyUI request to ${url.pathname}`, error, this.signal)
+    }
+    if (response.ok) return parseJsonBody("comfyui", `ComfyUI returned invalid JSON from ${url.pathname}`, text)
     let value: unknown = null
     try {
       value = text ? JSON.parse(text) : null
     } catch {
-      if (response.ok) throw new Error(`ComfyUI returned invalid JSON from ${url.pathname}`)
       value = null
     }
-    if (!response.ok) {
-      const detail = apiError(value)
-      throw new ProviderError(
-        "comfyui",
-        `ComfyUI request failed (${response.status}) at ${url.pathname}` +
-          (detail ? `: ${detail}` : ""),
-        { status: response.status },
-      )
-    }
-    return value
+    const detail = apiError(value)
+    throw new ProviderError(
+      "comfyui",
+      `ComfyUI request failed (${response.status}) at ${url.pathname}` +
+        (detail ? `: ${detail}` : ""),
+      { status: response.status },
+    )
   }
 }
+
+/** `new ComfyUIProvider(options)` takes the client's options. */
+export type ComfyUIProviderOptions = ComfyUIClientOptions
 
 /** Self-hosted ComfyUI workflow adapter. */
 export class ComfyUIProvider implements Provider {
   readonly id = "comfyui"
 
-  constructor(private readonly client: ComfyUIClient = new ComfyUIClient()) {}
+  private readonly client: ComfyUIClient
+
+  /**
+   * Built from options (`{ baseUrl, fetch, retry }`) or from a client. With
+   * neither, the base URL is `COMFYUI_BASE_URL` or the local default.
+   */
+  constructor(clientOrOptions: ComfyUIClient | ComfyUIProviderOptions = {}) {
+    this.client = clientOrOptions instanceof ComfyUIClient
+      ? clientOrOptions
+      : new ComfyUIClient(clientOrOptions)
+  }
 
   static fromEnv(): ComfyUIProvider {
     return new ComfyUIProvider()
   }
 
   static forOffline(): ComfyUIProvider {
-    return new ComfyUIProvider(new ComfyUIClient(DEFAULT_BASE_URL))
+    return new ComfyUIProvider({ baseUrl: DEFAULT_BASE_URL })
   }
 
   static forDownloads(): ComfyUIProvider {
@@ -502,7 +555,9 @@ export class ComfyUIProvider implements Provider {
     spec: ResolvedSpec,
     styleImages: ResolvedStyleImage[],
     context?: SubmitContext,
+    callOptions?: ProviderCallOptions,
   ): Promise<ProviderSubmission> {
+    const client = this.scoped(callOptions)
     this.validate(spec, styleImages)
     const options = resolvedOptions(spec)
     const uploadedImages = new Map<string, string>()
@@ -523,7 +578,7 @@ export class ComfyUIProvider implements Provider {
       }
       let uploaded = uploadedImages.get(input.sha256)
       if (!uploaded) {
-        uploaded = await this.client.uploadImage(bytes, input.sha256, input.format)
+        uploaded = await client.uploadImage(bytes, input.sha256, input.format)
         uploadedImages.set(input.sha256, uploaded)
       }
       setBinding(workflow, binding, uploaded)
@@ -563,7 +618,7 @@ export class ComfyUIProvider implements Provider {
         promptIds = [...previous.promptIds]
       }
       for (let index = promptIds.length; index < values.length; index++) {
-        promptIds.push(await this.client.submit(await buildWorkflow(index)))
+        promptIds.push(await client.submit(await buildWorkflow(index)))
         const frameJob = {
           expectedCount: values.length,
           promptIds: [...promptIds],
@@ -595,7 +650,7 @@ export class ComfyUIProvider implements Provider {
       if (sha256(sourceBytes) !== spec.revision.sourceSha256) {
         throw new Error("ComfyUI revision source changed before upload")
       }
-      const uploadedSource = await this.client.uploadImage(
+      const uploadedSource = await client.uploadImage(
         sourceBytes,
         spec.revision.sourceSha256,
         spec.revision.sourceFormat,
@@ -610,7 +665,7 @@ export class ComfyUIProvider implements Provider {
         if (sha256(maskBytes) !== spec.revision.maskSha256) {
           throw new Error("ComfyUI revision mask changed before upload")
         }
-        const uploadedMask = await this.client.uploadImage(
+        const uploadedMask = await client.uploadImage(
           maskBytes,
           spec.revision.maskSha256,
           spec.revision.maskFormat,
@@ -621,7 +676,7 @@ export class ComfyUIProvider implements Provider {
         setBinding(workflow, options.bindings.strength!, spec.revision.strength)
       }
     }
-    const promptId = await this.client.submit(workflow)
+    const promptId = await client.submit(workflow)
     const metadata = {
       ...(Object.keys(inputs).length ? { inputs } : {}),
       ...(spec.revision
@@ -641,7 +696,8 @@ export class ComfyUIProvider implements Provider {
     }
   }
 
-  async poll(jobId: string, generator: Generator, context?: PollContext): Promise<JobState> {
+  async poll(jobId: string, generator: Generator, context?: PollContext, callOptions?: ProviderCallOptions): Promise<JobState> {
+    const client = this.scoped(callOptions)
     if (generator === "frames") {
       const frameJob = decodeFrameSetJob(jobId)
       if (frameJob.promptIds.length < frameJob.expectedCount) {
@@ -650,7 +706,7 @@ export class ComfyUIProvider implements Provider {
       const images: ComfyImage[] = []
       for (let index = 0; index < frameJob.promptIds.length; index++) {
         const promptId = frameJob.promptIds[index]!
-        const history = await this.client.history(promptId)
+        const history = await client.history(promptId)
         const entry = historyEntry(history, promptId)
         if (!entry) return { status: "processing" }
         const status = isObject(entry.status) ? entry.status : {}
@@ -688,7 +744,7 @@ export class ComfyUIProvider implements Provider {
       }
     }
     const { promptId, outputNodeId } = decodeJob(jobId)
-    const history = await this.client.history(promptId)
+    const history = await client.history(promptId)
     const entry = historyEntry(history, promptId)
     if (!entry) return { status: "processing" }
 
@@ -748,12 +804,18 @@ export class ComfyUIProvider implements Provider {
     }
   }
 
-  async download(url: string): Promise<Buffer> {
-    return this.client.download(url)
+  async download(url: string, callOptions?: ProviderCallOptions): Promise<Buffer> {
+    return this.scoped(callOptions).download(url)
   }
 
-  async checkConnection(): Promise<void> {
-    await this.client.checkConnection()
+  async checkConnection(callOptions?: ProviderCallOptions): Promise<void> {
+    await this.scoped(callOptions).checkConnection()
+  }
+
+  /** The client, cancelled by the caller's signal when one is given. */
+  private scoped(callOptions: ProviderCallOptions | undefined): ComfyUIClient {
+    callOptions?.signal?.throwIfAborted()
+    return this.client.withSignal(callOptions?.signal)
   }
 }
 
@@ -872,10 +934,10 @@ function setBinding(workflow: ComfyWorkflow, binding: ComfyUIBinding, value: unk
 }
 
 function historyEntry(history: unknown, promptId: string): JsonObject | null {
-  if (!isObject(history)) throw new Error("ComfyUI returned invalid history JSON")
+  if (!isObject(history)) throw new ProviderError("comfyui", "ComfyUI returned invalid history JSON")
   const entry = history[promptId]
   if (entry == null) return null
-  if (!isObject(entry)) throw new Error(`ComfyUI returned invalid history for prompt ${promptId}`)
+  if (!isObject(entry)) throw new ProviderError("comfyui", `ComfyUI returned invalid history for prompt ${promptId}`)
   return entry
 }
 

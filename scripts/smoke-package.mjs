@@ -106,12 +106,12 @@ try {
   run(process.execPath, [
     "--input-type=module",
     "--eval",
-    "const m = await import('pixelkiln'); if (typeof m.buildPlan !== 'function' || typeof m.verifyArtifactBundle !== 'function' || typeof m.verifyRecipe !== 'function' || typeof m.checkQualityBaseline !== 'function' || typeof m.shouldPersistSourceUrl !== 'function') process.exit(1); const html = m.renderGallery({ project: { name: 'smoke' }, items: [], totals: { entries: 0 } }); if (!html.includes('function renderJobs') || !html.includes('--checker:')) process.exit(2)",
+    "const m = await import('pixelkiln'); if (typeof m.buildPlan !== 'function' || typeof m.verifyArtifactBundle !== 'function' || typeof m.verifyRecipe !== 'function' || typeof m.checkQualityBaseline !== 'function' || typeof m.shouldPersistSourceUrl !== 'function' || typeof m.RetroDiffusionClient !== 'function' || typeof m.ScenarioClient !== 'function' || typeof m.ComfyUIClient !== 'function') process.exit(1); const html = m.renderGallery({ project: { name: 'smoke' }, items: [], totals: { entries: 0 } }); if (!html.includes('function renderJobs') || !html.includes('--checker:')) process.exit(2)",
   ], consumer)
   run(process.execPath, [
     "--input-type=commonjs",
     "--eval",
-    "const m = require('pixelkiln'); if (typeof m.buildPlan !== 'function' || typeof m.verifyArtifactBundle !== 'function' || typeof m.verifyRecipe !== 'function' || typeof m.checkQualityBaseline !== 'function' || typeof m.shouldPersistSourceUrl !== 'function') process.exit(1); const html = m.renderGallery({ project: { name: 'smoke' }, items: [], totals: { entries: 0 } }); if (!html.includes('function renderJobs') || !html.includes('--checker:')) process.exit(2)",
+    "const m = require('pixelkiln'); if (typeof m.buildPlan !== 'function' || typeof m.verifyArtifactBundle !== 'function' || typeof m.verifyRecipe !== 'function' || typeof m.checkQualityBaseline !== 'function' || typeof m.shouldPersistSourceUrl !== 'function' || typeof m.RetroDiffusionClient !== 'function' || typeof m.ScenarioClient !== 'function' || typeof m.ComfyUIClient !== 'function') process.exit(1); const html = m.renderGallery({ project: { name: 'smoke' }, items: [], totals: { entries: 0 } }); if (!html.includes('function renderJobs') || !html.includes('--checker:')) process.exit(2)",
   ], consumer)
 
   // The full declarations ship once, as index.d.cts; index.d.ts re-exports

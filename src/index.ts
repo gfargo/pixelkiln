@@ -5,11 +5,26 @@ export * from "./http.ts"
 export * from "./open.ts"
 export * from "./provider.ts"
 export * from "./media.ts"
-export { PixelLabProvider } from "./providers/pixellab.ts"
-export { RetroDiffusionProvider, type RetroDiffusionOptions } from "./providers/retrodiffusion.ts"
-export { ScenarioProvider, type ScenarioOptions } from "./providers/scenario.ts"
+export { PixelLabProvider, type PixelLabProviderOptions } from "./providers/pixellab.ts"
 export {
+  RetroDiffusionClient,
+  RetroDiffusionProvider,
+  type RetroDiffusionClientOptions,
+  type RetroDiffusionOptions,
+  type RetroDiffusionProviderOptions,
+} from "./providers/retrodiffusion.ts"
+export {
+  ScenarioClient,
+  ScenarioProvider,
+  type ScenarioClientOptions,
+  type ScenarioOptions,
+  type ScenarioProviderOptions,
+} from "./providers/scenario.ts"
+export {
+  ComfyUIClient,
   ComfyUIProvider,
+  type ComfyUIClientOptions,
+  type ComfyUIProviderOptions,
   type ComfyUIBinding,
   type ComfyUIBindings,
   type ComfyUIFramesOptions,

@@ -3,9 +3,9 @@ import { randomUUID } from "node:crypto"
 import os from "node:os"
 import path from "node:path"
 import { readZip } from "../zip.ts"
-import { PixelLabClient, PixelLabError, clientFromEnv, type Base64Image, type PixelLabEquipment, type TargetPaletteArg, type ProFlashCostOperation, type PixelLabCharacter, type PixelLabObject, type PixelLabUsage } from "../client.ts"
+import { PixelLabClient, PixelLabError, clientFromEnv, type PixelLabClientOptions, type Base64Image, type PixelLabEquipment, type TargetPaletteArg, type ProFlashCostOperation, type PixelLabCharacter, type PixelLabObject, type PixelLabUsage } from "../client.ts"
 import { sha256 } from "../hash.ts"
-import { mcpClientFromEnv, type PixelLabMcpClient } from "../pixellab-mcp.ts"
+import { mcpClientFromEnv, PixelLabMcpClient } from "../pixellab-mcp.ts"
 import {
   parseVfxArtistResult,
   readSavedVfxRecipe,
@@ -47,6 +47,7 @@ import {
 } from "../types.ts"
 import type {
   BalanceInfo,
+  ProviderCallOptions,
   BilledAmount,
   CostEstimate,
   JobState,
@@ -664,18 +665,61 @@ export function layerSheetFor(spec: ResolvedSpec, outputs: NonNullable<SubmitCon
   return { ...built, ...redrawSheet(built, outputs.map((output) => output.guide ?? null), outputs.map((output) => !output.guide)) }
 }
 
+/** Everything `new PixelLabProvider(options)` needs, with no environment read beyond `PIXELLAB_API_BASE` as the default base URL. */
+export interface PixelLabProviderOptions extends PixelLabClientOptions {
+  /** PixelLab API key; `Bearer ` is added when missing. */
+  apiKey: string
+  /**
+   * The MCP client behind the VFX workbench. Defaults to one built from
+   * `apiKey` that sends through `fetch`.
+   */
+  mcp?: Pick<PixelLabMcpClient, "callTool">
+}
+
 export class PixelLabProvider implements Provider {
   readonly id = "pixellab"
+  private readonly client: PixelLabClient
+  private readonly mcp?: Pick<PixelLabMcpClient, "callTool">
 
   /**
+   * Built from an options object (`{ apiKey, baseUrl, fetch, retry }`) or,
+   * as before, from a `PixelLabClient` and an optional MCP client.
+   *
    * `mcp` reaches the tools PixelLab offers only over MCP (the VFX
    * workbench). Offline and download-only providers have none, and a `vfx`
    * submission through one says so.
    */
+  constructor(options: PixelLabProviderOptions)
+  constructor(client: PixelLabClient, mcp?: Pick<PixelLabMcpClient, "callTool">)
   constructor(
-    private readonly client: PixelLabClient,
-    private readonly mcp?: Pick<PixelLabMcpClient, "callTool">,
-  ) {}
+    clientOrOptions: PixelLabClient | PixelLabProviderOptions,
+    mcp?: Pick<PixelLabMcpClient, "callTool">,
+  ) {
+    if (isProviderOptions(clientOrOptions)) {
+      const { apiKey, mcp: suppliedMcp, ...clientOptions } = clientOrOptions
+      this.client = new PixelLabClient(apiKey, clientOptions)
+      this.mcp = suppliedMcp ?? new PixelLabMcpClient(apiKey, { ...(clientOptions.fetch ? { fetch: clientOptions.fetch } : {}) })
+    } else {
+      this.client = clientOrOptions
+      this.mcp = mcp
+    }
+  }
+
+  /**
+   * The same provider with every PixelLab request (REST and MCP) cancelled
+   * by `signal`. Entry points that take `ProviderCallOptions` run their whole
+   * body on this view, so no helper below them needs to pass the signal on.
+   */
+  private scoped(options: ProviderCallOptions | undefined): PixelLabProvider | null {
+    const signal = options?.signal
+    if (!signal) return null
+    signal.throwIfAborted()
+    const client = typeof this.client.withSignal === "function" ? this.client.withSignal(signal) : this.client
+    const mcp = this.mcp && typeof (this.mcp as Partial<PixelLabMcpClient>).withSignal === "function"
+      ? (this.mcp as PixelLabMcpClient).withSignal(signal)
+      : this.mcp
+    return new PixelLabProvider(client, mcp)
+  }
 
   static fromEnv(): PixelLabProvider {
     return new PixelLabProvider(clientFromEnv(), mcpClientFromEnv())
@@ -2559,7 +2603,9 @@ export class PixelLabProvider implements Provider {
     return { status: "processing" }
   }
 
-  async submit(spec: ResolvedSpec, styleImages: ResolvedStyleImage[], context?: SubmitContext): Promise<{ jobId: string; metadata?: Record<string, unknown> }> {
+  async submit(spec: ResolvedSpec, styleImages: ResolvedStyleImage[], context?: SubmitContext, options?: ProviderCallOptions): Promise<{ jobId: string; metadata?: Record<string, unknown> }> {
+    const scoped = this.scoped(options)
+    if (scoped) return scoped.submit(spec, styleImages, context)
     this.validate(spec, styleImages)
     if (spec.revision) return this.submitRevision(spec)
     if (spec.vfx) return this.submitVfx(spec, context)
@@ -3159,7 +3205,9 @@ export class PixelLabProvider implements Provider {
     }
   }
 
-  async poll(jobId: string, generator: Generator, context?: PollContext): Promise<JobState> {
+  async poll(jobId: string, generator: Generator, context?: PollContext, options?: ProviderCallOptions): Promise<JobState> {
+    const scoped = this.scoped(options)
+    if (scoped) return scoped.poll(jobId, generator, context)
     // A revision has no resource-specific status endpoint the way a map
     // object, tile set, or character does: /inpaint-v3 and /edit-images-v2
     // both hand back a plain background job, so jobId here already *is* the
@@ -4003,9 +4051,10 @@ export class PixelLabProvider implements Provider {
     return { objectId, sourceUrl: firstUrl(obj?.rotation_urls) ?? obj?.preview_url ?? null }
   }
 
-  async download(url: string): Promise<Buffer> {
+  async download(url: string, options?: ProviderCallOptions): Promise<Buffer> {
+    const client = this.scoped(options)?.client ?? this.client
     if (url.startsWith("file://")) return readFileSync(url.slice("file://".length))
-    return this.client.download(url)
+    return client.download(url)
   }
 
   /**
@@ -4036,8 +4085,8 @@ export class PixelLabProvider implements Provider {
     return { status: "ready", png: await this.download(state.sourceUrl!), billed: state.billed ?? null }
   }
 
-  async balance(): Promise<BalanceInfo> {
-    const b = await this.client.balance()
+  async balance(options?: ProviderCallOptions): Promise<BalanceInfo> {
+    const b = await (this.scoped(options)?.client ?? this.client).balance()
     return { unit: "generations", remaining: b.generations, total: b.total, plan: b.plan }
   }
 
@@ -4123,6 +4172,11 @@ export class PixelLabProvider implements Provider {
     if (!frames) return null
     return frames.map((url, index) => ({ url, role: `frame-${String(index).padStart(2, "0")}` }))
   }
+}
+
+/** An options object, as opposed to a `PixelLabClient` or a test's stand-in for one. */
+function isProviderOptions(value: PixelLabClient | PixelLabProviderOptions): value is PixelLabProviderOptions {
+  return !(value instanceof PixelLabClient) && typeof (value as { apiKey?: unknown })?.apiKey === "string"
 }
 
 function remoteCharacter(character: PixelLabCharacter): RemoteCharacter {

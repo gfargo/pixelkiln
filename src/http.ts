@@ -15,11 +15,11 @@
  * The cost is a failed asset the next run picks up; the alternative is a
  * charge nobody can see from the lockfile.
  *
- * Every attempt gets its own timeout unless the caller brings a signal. An
- * abort the caller asked for is never retried; a timeout of our own is, for
- * an idempotent request only. The caller's abort also ends a wait between
- * attempts, and a Retry-After longer than MAX_RETRY_AFTER_MS hands the
- * response back instead of sleeping.
+ * Every attempt gets its own timeout, alongside any signal the caller brings.
+ * An abort the caller asked for is never retried; a timeout of our own is,
+ * for an idempotent request only. The caller's abort also ends a wait
+ * between attempts, and a Retry-After longer than MAX_RETRY_AFTER_MS hands
+ * the response back instead of sleeping.
  */
 
 export const MAX_RETRIES = 4
@@ -123,7 +123,7 @@ export function retryAfterMs(value: string | null, now = Date.now()): number | n
 export interface RetryOptions {
   /** Attempts after the first. 0 disables retrying. */
   retries?: number
-  /** Per-attempt timeout used when the caller passes no signal. */
+  /** Per-attempt timeout, applied alongside any signal the caller passes. */
   timeoutMs?: number
   /** Replaced in tests so backoff costs no wall-clock time. Receives the caller's signal, if any. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
@@ -157,7 +157,8 @@ export function fetchWithRetry(request?: typeof fetch, opts: RetryOptions = {}):
     const retries = Math.max(0, perCall ?? opts.retries ?? MAX_RETRIES)
     const idempotent = perCallIdempotent ?? opts.idempotent ?? true
     for (let attempt = 0; ; attempt++) {
-      const signal = rest.signal ?? AbortSignal.timeout(timeoutMs)
+      const timeout = AbortSignal.timeout(timeoutMs)
+      const signal = rest.signal ? AbortSignal.any([rest.signal, timeout]) : timeout
       let res: Response
       try {
         res = await send(input, { ...rest, signal })
