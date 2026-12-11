@@ -11,7 +11,7 @@ scripts in [`research/scripts`](../research/README.md). They are rough, take
 paths as arguments, and may change. PixelKiln itself is used for the first
 step only: generating the sprites. The [3D characters page](https://pixelkiln.griffen.codes/3d)
 has the finished models to turn and dress, and the
-[research note](./RESEARCH_3D.md) records every experiment behind this guide,
+[research note](https://pixelkiln.griffen.codes/docs/research-3d) records every experiment behind this guide,
 in order, with what failed.
 
 Everything here was measured in November 2026 on one PixelLab account and one

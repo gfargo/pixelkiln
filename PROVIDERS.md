@@ -144,7 +144,7 @@ landmarks and buildings, foreground occluders, and a distant backdrop. You can
 rerun one weak piece, set collision per object, and move layers independently
 for parallax. Generate each piece at its native pixel resolution, then use
 integer nearest-neighbor scaling. The [parallax guide](./docs/PARALLAX.md) builds a
-layered background step by step, and the [research note](./docs/RESEARCH_PARALLAX.md)
+layered background step by step, and the [research note](https://pixelkiln.griffen.codes/docs/research-parallax)
 covers looping, splitting a flat picture by depth, and engine settings.
 
 A visual benchmark should use the same briefs for an isolated building, a

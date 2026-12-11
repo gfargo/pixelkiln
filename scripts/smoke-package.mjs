@@ -62,9 +62,10 @@ try {
     throw new Error("published package unexpectedly contains raw src/")
   }
 
-  // Source maps, and a CLI bundle that carried its own copy of the library,
-  // once made up over half of the package. Keep both out, and keep the whole
-  // install under a budget so a new heavy file is a decision, not an accident.
+  // Source maps, a CLI bundle that carried its own copy of the library, and
+  // the research notes once made up over half of the package. Keep them out,
+  // and keep the whole install under a budget so a new heavy file is a
+  // decision, not an accident.
   const shipped = []
   const walk = (directory) => {
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -81,7 +82,11 @@ try {
   if (maps.length > 0) {
     throw new Error(`published package contains source maps: ${maps.map(({ file }) => file).join(", ")}`)
   }
-  const budget = 10 * 1024 * 1024
+  const research = shipped.filter(({ file }) => /^docs\/RESEARCH_[^/]*\.md$/.test(file))
+  if (research.length > 0) {
+    throw new Error(`published package contains research notes: ${research.map(({ file }) => file).join(", ")}`)
+  }
+  const budget = 8 * 1024 * 1024
   const unpacked = shipped.reduce((sum, { size }) => sum + size, 0)
   if (unpacked > budget) {
     const largest = [...shipped].sort((a, b) => b.size - a.size).slice(0, 5)

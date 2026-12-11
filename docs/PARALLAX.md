@@ -6,7 +6,7 @@ the pieces with a free script, and then hands the stack to `pixelkiln
 parallax`, which previews it and exports it to Tiled, Godot and LDtk. Everything below was run
 to make the pictures on this page: two biomes, 51 PixelLab generations in all,
 including the retries, and a climb for a camera that scrolls up. The evidence behind each choice is in the
-[research note](./RESEARCH_PARALLAX.md).
+[research note](https://pixelkiln.griffen.codes/docs/research-parallax).
 
 ![Volcanic dusk, built from separate silhouettes](../website/public/research/parallax/refined/volcanic/silhouettes.webp)
 
@@ -307,7 +307,7 @@ We checked the exports against the preview, pixel for pixel, at camera
 positions sideways, climbing and in a vertical loop. Godot 4.7, Tiled 1.12's
 renderer and Phaser 3.80 drew every one the same as the preview, and so did
 the LDtk level drawn the way LDtk's editor draws it. Step 22 of the
-[research note](./RESEARCH_PARALLAX.md) has the numbers.
+[research note](https://pixelkiln.griffen.codes/docs/research-parallax) has the numbers.
 
 - **Godot.** Turn on Rendering > 2D > Snap 2D Transforms to Pixel for pixel
   art. Without it, a layer sitting on a half pixel is sampled differently.
@@ -454,7 +454,7 @@ The same layer at a quarter of the camera's speed both ways:
 
 The specs, manifests and build script are in
 [`benchmarks/parallax-vertical`](../benchmarks/parallax-vertical), and step 19
-of the [research note](./RESEARCH_PARALLAX.md) has the numbers.
+of the [research note](https://pixelkiln.griffen.codes/docs/research-parallax) has the numbers.
 
 ## 9. A second time of day
 
@@ -527,7 +527,7 @@ has the dusk set with its night time.
 
 - Splitting a finished scene into layers. A depth model and inpainting can do
   it, at 10 to 25 PixelLab generations a layer for the fill; see steps 4, 13
-  and 14 of the [research note](./RESEARCH_PARALLAX.md).
+  and 14 of the [research note](https://pixelkiln.griffen.codes/docs/research-parallax).
 - Retro Diffusion for sideways layers, beyond this. Its environment style
   draws a whole scene whatever the prompt says (step 15). `rd_plus__default`
   with `tileX`, no background removal and "a plain flat chroma-key green

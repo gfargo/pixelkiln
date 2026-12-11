@@ -104,6 +104,7 @@
     "recipes",
     "skills",
     "docs",
+    "!docs/RESEARCH_*.md",
     "examples",
     "README.md",
     "CONTRIBUTING.md",
