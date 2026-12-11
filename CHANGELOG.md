@@ -1,3 +1,11 @@
+## [0.152.2](https://github.com/gfargo/pixelkiln/compare/v0.152.1...v0.152.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **gallery:** answer status and editor file errors instead of rejecting the listener ([8ff21be](https://github.com/gfargo/pixelkiln/commit/8ff21bef80875bdc31905b6b14818bf8232c7d34))
+* pin local servers to their loopback host and require a session on review writes ([b4b005c](https://github.com/gfargo/pixelkiln/commit/b4b005c0674f16c296adbe8b0181a07283845eb2))
+
 ## [0.152.1](https://github.com/gfargo/pixelkiln/compare/v0.152.0...v0.152.1) (2026-12-11)
 
 
