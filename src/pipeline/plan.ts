@@ -14,6 +14,7 @@ import type { CostUnit } from "../provider.ts"
 import { inspectQualityProfile, type QualityProfileInspection } from "./quality-profile.ts"
 import { postprocessCurrent, postprocessFor, offsetKey } from "./postprocess.ts"
 import { inspectRevisionReadiness, recordedAnimationGroup } from "./revision.ts"
+import { interruptedOutputWrites } from "./fetch.ts"
 
 export type PlanState =
   | "ok" // spec unchanged, file present and matching; nothing to do
@@ -41,6 +42,22 @@ async function anyOutputModified(entry: LockEntry, spec: ResolvedSpec): Promise<
     ) return true
   }
   return false
+}
+
+/**
+ * True when every output that is missing or differs from its recorded hash
+ * has an interrupted fetch write waiting to be finished, and at least one does.
+ */
+async function interruptedFetchPending(entry: LockEntry, spec: ResolvedSpec): Promise<boolean> {
+  const writes = await interruptedOutputWrites(entry, spec)
+  const finishing = new Set(writes.filter((write) => write.action === "rename").map((write) => write.file))
+  if (!finishing.size) return false
+  for (let index = 0; index < entry.outputs.length; index++) {
+    const file = currentEntryOutputPath(entry, spec, index)
+    if (finishing.has(file)) continue
+    if (!existsSync(file) || (await sha256File(file)) !== entry.outputs[index]!.sha256) return false
+  }
+  return true
 }
 
 /**
@@ -363,6 +380,12 @@ export async function buildPlan(
     } else if (entry.status !== "downloaded") {
       state = "in-flight"
       reason = `awaiting ${entry.status}`
+    } else if (await interruptedFetchPending(entry, spec)) {
+      // A fetch recorded new bytes and died before renaming its temp file
+      // into place. The temp file holds exactly the recorded bytes and the
+      // destination holds nothing or PixelKiln's own previous bytes.
+      state = "recoverable"
+      reason = "an interrupted fetch left the recorded bytes in a .pixelkiln.tmp file; run pixelkiln fetch to finish it (no generation cost)"
     } else if (
       entry.outputs.length === 0 ||
       entry.outputs.some((_output, index) =>

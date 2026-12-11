@@ -38,6 +38,18 @@ Use the lock state rather than guessing which stage to rerun:
 | `selected` or `download-failed` | `pixelkiln fetch` |
 | downloaded output is missing | `pixelkiln restore` |
 
+Every fetch write goes to `<file>.pixelkiln.tmp` first, is recorded in the
+lockfile, and is then renamed into place. If the process dies between the
+lockfile save and the rename, `plan` reports the asset as `recoverable` ("an
+interrupted fetch left the recorded bytes in a .pixelkiln.tmp file") rather
+than as modified, and the next `fetch`, `fetch --refresh`, or `restore` finishes
+the rename without `--force`. It does so only when the temp file holds exactly
+the recorded bytes and the destination is missing or still holds PixelKiln's
+own previous bytes; a file changed by hand in the meantime is never replaced
+this way. Re-applying post-processing and `--refresh` record the outgoing
+outputs as superseded before the save, so the old bytes left on disk still read
+as PixelKiln's. An ordinary write error removes the temp file.
+
 `plan`, `doctor`, and completed stages print these remaining actions. If a
 manifest change causes a deliberate regeneration, PixelKiln carries the old
 output hash until the replacement is fetched. An unchanged PixelKiln-owned file

@@ -13,7 +13,7 @@ import {
   portableOutputPath,
   resolveOutputPath,
 } from "../outputs.ts"
-import { lockKey, type Lock, type LockOutput, type ResolvedSpec } from "../types.ts"
+import { lockKey, type Lock, type LockEntry, type LockOutput, type ResolvedSpec } from "../types.ts"
 import {
   cacheFileName,
   detectMediaType,
@@ -71,6 +71,28 @@ export async function fetchAssets(
       ? null
       : path.resolve(opts.cacheDir ?? path.join(path.dirname(lockPath), ".pixelkiln", "cache"))
 
+  // A run that died between recording a replacement in the lock and renaming
+  // its temp file into place is finished first, so the ownership checks
+  // below see the bytes the lock records instead of a "modified" file.
+  for (const [key, entry] of Object.entries(lock.entries)) {
+    const spec = specByKey.get(key)
+    if (entry.provider !== provider.id || !spec) continue
+    if (spec.mirror || spec.derive || spec.external || isHeldItem(spec)) continue
+    for (const write of await interruptedOutputWrites(entry, spec)) {
+      try {
+        if (write.action === "rename") {
+          await rename(write.tmp, write.file)
+          log(`  resumed ${path.relative(process.cwd(), write.file)} (interrupted write finished)`)
+        } else {
+          await rm(write.tmp, { force: true })
+        }
+      } catch (err) {
+        // Left as it was; the entry's own ownership checks still apply.
+        log(`  warning: could not finish the interrupted write of ${path.relative(process.cwd(), write.file)}: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+  }
+
   // Downloads are independent and IO-bound, so they run concurrently. The
   // lockfile is still written after each one, keeping an interrupted run
   // recoverable.
@@ -93,7 +115,11 @@ export async function fetchAssets(
     if (spec && e.specHash === spec.specHash && e.outputs.length && !postprocessCurrent(e, spec)) {
       return Boolean(opts.force) || e.outputs.every((output) => {
         const file = resolveOutputPath(output.path, spec.root)
-        return existsSync(file) && sha256(readFileSync(file)) === output.sha256
+        if (!existsSync(file)) return false
+        const current = sha256(readFileSync(file))
+        // A file still holding the outgoing bytes of an interrupted
+        // re-application is PixelKiln's to replace, as in a repair.
+        return current === output.sha256 || (e.supersededOutputs ?? []).some((old) => old.sha256 === current)
       })
     }
     if (!opts.repair) return false
@@ -359,26 +385,43 @@ export async function fetchAssets(
           if (cacheDir) await cacheMedia(cacheDir, buf, mediaType)
           await mkdir(path.dirname(target), { recursive: true })
           const tmp = `${target}.pixelkiln.tmp`
-          await writeFile(tmp, buf)
-          outputs.push({
-            path: portableOutputPath(target, spec.root),
-            sha256: sha256(buf),
-            ...(source.role ? { role: source.role } : {}),
-            mediaType,
-            ...(rawHash ? { raw: rawHash } : {}),
-          })
-          if (!drawnSize && mediaType === MediaType.PNG) drawnSize = pngSize(buf)
-          // Record the intended rename before performing it. If the process
-          // dies in either half of this two-step commit, the next repair sees
-          // a missing recorded output and safely downloads it again; it never
-          // sees an untracked final file and gets stuck refusing to overwrite.
-          upsert(lock, key, { outputs: mergeOutputs(entry.outputs, outputs) })
-          await saveLock(lockPath, lock)
-          await rename(tmp, target)
+          let renamed = false
+          try {
+            await writeFile(tmp, buf)
+            outputs.push({
+              path: portableOutputPath(target, spec.root),
+              sha256: sha256(buf),
+              ...(source.role ? { role: source.role } : {}),
+              mediaType,
+              ...(rawHash ? { raw: rawHash } : {}),
+            })
+            if (!drawnSize && mediaType === MediaType.PNG) drawnSize = pngSize(buf)
+            // Record the intended rename before performing it. If the process
+            // dies in either half of this two-step commit, the next run finds
+            // the temp file holding exactly the recorded bytes and finishes the
+            // rename (interruptedOutputWrites); a first download with no temp
+            // file left is simply downloaded again. Replacing a file that was
+            // already downloaded (re-applied post-processing, --refresh) also
+            // records the outgoing outputs as superseded, so the old bytes
+            // still on disk read as PixelKiln's own and not as a hand edit.
+            upsert(lock, key, {
+              outputs: mergeOutputs(entry.outputs, outputs),
+              ...(entry.status === "downloaded" && !entry.supersededOutputs?.length && entry.outputs.length
+                ? { supersededOutputs: entry.outputs }
+                : {}),
+            })
+            await saveLock(lockPath, lock)
+            await rename(tmp, target)
+            renamed = true
+          } finally {
+            // Any other failure leaves no stray temp file behind. A crash
+            // cannot reach this, which is what the roll-forward is for.
+            if (!renamed) await rm(tmp, { force: true })
+          }
           wrote = true
           log(`  wrote   ${path.relative(process.cwd(), target)}`)
         }
-        if (opts.refresh && !wrote) {
+        if (opts.refresh && !wrote && !entry.supersededOutputs?.length) {
           // Every object is still what the record says; there is nothing to
           // write and no reason to touch the entry's download time. New URLs
           // for the same bytes are still worth keeping.
@@ -447,6 +490,54 @@ export async function fetchAssets(
   await Promise.all(Array.from({ length: concurrency }, worker))
   await saveLock(lockPath, lock)
   return result
+}
+
+export interface InterruptedOutputWrite {
+  /** The recorded destination. */
+  file: string
+  /** `<file>.pixelkiln.tmp`, holding exactly the bytes the lock records for it. */
+  tmp: string
+  /**
+   * `rename`: the destination is missing or still holds bytes PixelKiln owned
+   * (a recorded superseded output), so the write can be finished. `discard`:
+   * the destination already holds the recorded bytes and the temp file is a
+   * redundant copy.
+   */
+  action: "rename" | "discard"
+}
+
+/**
+ * Writes `fetchAssets` recorded in the lock but did not rename into place
+ * before the process died. Only a temp file whose hash is the recorded one
+ * counts, and only over a destination that is missing or holds a superseded
+ * output's bytes; a destination changed by hand is never listed, so finishing
+ * these never takes ownership of a manual edit. Read-only.
+ */
+export async function interruptedOutputWrites(
+  entry: LockEntry,
+  spec: ResolvedSpec,
+): Promise<InterruptedOutputWrite[]> {
+  const writes: InterruptedOutputWrite[] = []
+  const superseded = entry.supersededOutputs ?? []
+  for (let index = 0; index < entry.outputs.length; index++) {
+    const output = entry.outputs[index]!
+    const file = currentEntryOutputPath(entry, spec, index)
+    const tmp = `${file}.pixelkiln.tmp`
+    if (!existsSync(tmp) || (await sha256File(tmp)) !== output.sha256) continue
+    if (!existsSync(file)) {
+      writes.push({ file, tmp, action: "rename" })
+      continue
+    }
+    const current = await sha256File(file)
+    if (current === output.sha256) {
+      writes.push({ file, tmp, action: "discard" })
+    } else if (superseded.some((old, oldIndex) =>
+      old.sha256 === current && currentOutputPath(old, spec, oldIndex, superseded.length) === file,
+    )) {
+      writes.push({ file, tmp, action: "rename" })
+    }
+  }
+  return writes
 }
 
 export async function readCachedMedia(
