@@ -1,3 +1,13 @@
+## [0.152.4](https://github.com/gfargo/pixelkiln/compare/v0.152.3...v0.152.4) (2026-12-11)
+
+
+### Bug Fixes
+
+* **artifacts:** recover interrupted bundles when the member set changes ([b1a674a](https://github.com/gfargo/pixelkiln/commit/b1a674a910d5133922d0ff4cee4e1ff6e8f1a3ab))
+* **fetch:** finish a write interrupted between the lock save and the rename ([4cb9eb1](https://github.com/gfargo/pixelkiln/commit/4cb9eb1dfa3ecfc2562cd03ff6fb89e13bfb8363))
+* **lock:** let only one waiter break a stale lockfile lock ([3db3ecb](https://github.com/gfargo/pixelkiln/commit/3db3ecb83759242f057daa966ff3938cf86af8ea))
+* **manifest:** claim set member files and compare output paths case-insensitively ([9cb60f4](https://github.com/gfargo/pixelkiln/commit/9cb60f411eb99217c964575aa094810338df8543))
+
 ## [0.152.3](https://github.com/gfargo/pixelkiln/compare/v0.152.2...v0.152.3) (2026-12-11)
 
 
